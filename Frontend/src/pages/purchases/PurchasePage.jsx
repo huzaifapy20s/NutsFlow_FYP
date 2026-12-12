@@ -1,3 +1,4 @@
+import ActionMenu from "../../components/ActionMenu";
 import { useEffect, useMemo, useState, useRef } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import axiosClient from "../../api/axiosClient";
@@ -33,7 +34,7 @@ import {
 } from "../../features/purchases/purchasesSlice";
 import { fetchSuppliers } from "../../features/suppliers/suppliersSlice";
 import { fetchItems } from "../../features/items/itemsSlice";
-import { fetchFinancialAccounts, fetchSupplierAccounts } from "../../features/accounts/accountsSlice";
+import { fetchChartOfAccounts, fetchFinancialAccounts, fetchSupplierAccounts } from "../../features/accounts/accountsSlice";
 import { formatCurrency, formatDate } from "../../utils/formatters";
 
 const accentColor = "#ffcf83";
@@ -90,8 +91,17 @@ export default function PurchasePage() {
   const { draft, list, submitting, error, deletedPurchase } = useSelector((state) => state.purchases);
   const { list: suppliers } = useSelector((state) => state.suppliers);
   const { list: items } = useSelector((state) => state.items);
-  const { financialAccounts } = useSelector((state) => state.accounts);
-  const accountOptions = Array.isArray(financialAccounts) ? financialAccounts : [];
+  const { financialAccounts, chartAccounts } = useSelector((state) => state.accounts);
+  const allAccounts = Array.isArray(financialAccounts) ? financialAccounts : [];
+  const accountOptions = allAccounts.filter((account) => account.is_active && ["cash", "bank"].includes(account.account_type));
+  const selectedPaymentAccount = accountOptions.find((account) => String(account.id) === String(draft.payment_account_id));
+  const paymentChoices = [{ type: "cash", label: "Cash", code: "1000" }, { type: "bank", label: "Bank Account", code: "1010" }].map((choice) => {
+    const chart = (Array.isArray(chartAccounts) ? chartAccounts : []).find((account) => account.account_code === choice.code);
+    const account = selectedPaymentAccount?.account_type === choice.type ? selectedPaymentAccount
+      : accountOptions.find((account) => account.account_type === choice.type && account.chart_account_id === chart?.id)
+        || accountOptions.find((account) => account.account_type === choice.type);
+    return { ...choice, account };
+  });
   const supplierOptions = Array.isArray(suppliers) ? suppliers : [];
   const itemOptions = Array.isArray(items) ? items : [];
   const purchases = Array.isArray(list) ? list : [];
@@ -103,6 +113,15 @@ export default function PurchasePage() {
   const [editingId, setEditingId] = useState(null);
   const [isPurchaseModalOpen, setIsPurchaseModalOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
+  const [paymentError, setPaymentError] = useState("");
+  const [pendingPaymentType, setPendingPaymentType] = useState("");
+
+  useEffect(() => {
+    if (!isPurchaseModalOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.body.style.overflow = previousOverflow; };
+  }, [isPurchaseModalOpen]);
   const undoTimerRef = useRef(null);
 
   const normalizedSearch = searchTerm.trim().toLowerCase();
@@ -156,7 +175,8 @@ export default function PurchasePage() {
     return sum + quantity * unitCost;
   }, 0);
   const draftPaidAmount = parseFloat(draft.paid_amount) || 0;
-  const draftBalanceDue = Math.max(draftSubtotal - draftPaidAmount, 0);
+  const draftTotal = Math.max(draftSubtotal - (Number(draft.discount_amount) || 0) + (Number(draft.tax_amount) || 0), 0);
+  const draftBalanceDue = Math.max(draftTotal - draftPaidAmount, 0);
 
   const clearUndo = () => {
     if (undoTimerRef.current) {
@@ -171,12 +191,16 @@ export default function PurchasePage() {
     dispatch(fetchSuppliers());
     dispatch(fetchItems());
     dispatch(fetchFinancialAccounts());
+    dispatch(fetchChartOfAccounts());
     return () => {
       clearUndo();
     };
   }, [dispatch]);
 
   const handleOpenCreateModal = () => {
+    setPendingPaymentType("");
+    setPaymentError("");
+    dispatch(fetchFinancialAccounts());
     dispatch(resetPurchaseDraft());
     setEditingId(null);
     setSelectedPurchase(null);
@@ -195,9 +219,33 @@ export default function PurchasePage() {
 
   const handleSubmit = async (event) => {
     event.preventDefault();
+    setPaymentError("");
+    const payload = { ...draft };
+    if (draftPaidAmount > 0 && !selectedPaymentAccount) {
+      if (!pendingPaymentType) {
+        setPaymentError("Select Cash or Bank Account for the paid amount.");
+        return;
+      }
+      try {
+        const refreshedAccounts = await dispatch(fetchFinancialAccounts()).unwrap();
+        const choice = paymentChoices.find((choice) => choice.type === pendingPaymentType);
+        const chart = (Array.isArray(chartAccounts) ? chartAccounts : []).find((chart) => chart.account_code === choice.code);
+        const eligibleAccounts = refreshedAccounts.filter((account) => account.is_active && account.account_type === pendingPaymentType);
+        const account = eligibleAccounts.find((account) => account.chart_account_id === chart?.id) || eligibleAccounts[0];
+        if (!account) {
+          setPaymentError("Unable to load the selected cash/bank account. Please refresh and try again.");
+          return;
+        }
+        payload.payment_account_id = String(account.id);
+        dispatch(setPurchaseField({ field: "payment_account_id", value: payload.payment_account_id }));
+      } catch {
+        setPaymentError("Unable to load payment accounts. Please try again.");
+        return;
+      }
+    }
     const resultAction = editingId
-      ? await dispatch(updatePurchase({ purchaseId: editingId, payload: draft }))
-      : await dispatch(submitPurchase());
+      ? await dispatch(updatePurchase({ purchaseId: editingId, payload }))
+      : await dispatch(submitPurchase(payload));
 
     if (editingId ? updatePurchase.fulfilled.match(resultAction) : submitPurchase.fulfilled.match(resultAction)) {
       await dispatch(fetchPurchases());
@@ -240,6 +288,8 @@ export default function PurchasePage() {
         payment_account_id: purchase.payment_account_id || "",
       }));
       setEditingId(purchaseId);
+      setPendingPaymentType("");
+        setPaymentError("");
       clearUndo();
       setIsPurchaseModalOpen(true);
     } catch (error) {
@@ -531,7 +581,7 @@ export default function PurchasePage() {
                         </div>
                       </td>
                       <td className="px-5 py-4 text-right align-middle">
-                        <div className="relative inline-block text-left">
+                        <ActionMenu open={activeActionPurchase === purchase.id} onClose={() => setActiveActionPurchase(null)}>
                           <button
                             type="button"
                             className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm transition hover:border-slate-300 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
@@ -543,7 +593,7 @@ export default function PurchasePage() {
                           </button>
 
                           {activeActionPurchase === purchase.id ? (
-                            <div className="absolute right-0 z-20 mt-2 min-w-[180px] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl">
+                            <div className="bg-white">
                               <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-3 py-2">
                                 <span className="text-sm font-semibold text-slate-700">Quick actions</span>
                                 <button
@@ -592,7 +642,7 @@ export default function PurchasePage() {
                               </div>
                             </div>
                           ) : null}
-                        </div>
+                        </ActionMenu>
                       </td>
                     </tr>
                   );
@@ -640,18 +690,18 @@ export default function PurchasePage() {
       </section>
 
       {isPurchaseModalOpen ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
-          <div className="max-h-[92vh] w-full max-w-5xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-2 sm:p-4 backdrop-blur-sm">
+          <div role="dialog" aria-modal="true" aria-labelledby="purchase-editor-title" className="flex h-[96dvh] w-full max-w-[1440px] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
             <div className="h-1.5 w-full" style={{ backgroundColor: accentColor }} />
-            <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-6 py-5">
+            <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-5 py-3">
               <div>
                 <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">
                   {editingId ? "Update Purchase" : "New Purchase"}
                 </p>
-                <h3 className="mt-1 text-xl font-bold text-slate-950">
+                <h3 id="purchase-editor-title" className="mt-0.5 text-lg font-bold text-slate-950">
                   {editingId ? `Edit purchase #${editingId}` : "Create Purchase"}
                 </h3>
-                <p className="mt-1 text-sm text-slate-500">Enter supplier, payment account, paid amount, notes, and purchase lines.</p>
+                <p className="mt-1 text-sm text-slate-500">Add items on the left. Review the bill and payment on the right.</p>
               </div>
               <button
                 type="button"
@@ -663,168 +713,133 @@ export default function PurchasePage() {
               </button>
             </div>
 
-            <form className="max-h-[calc(92vh-96px)] space-y-5 overflow-y-auto p-6" onSubmit={handleSubmit}>
-              <div className="grid gap-4 md:grid-cols-2">
-                <div>
-                  <label className="label">Supplier</label>
-                  <select value={draft.supplier_id} onChange={(e) => dispatch(setPurchaseField({ field: "supplier_id", value: e.target.value }))}>
-                    <option value="">Select supplier</option>
-                    {supplierOptions.map((supplier) => (
-                      <option key={supplier.id} value={supplier.id}>
-                        {supplier.supplier_name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="label">Invoice Number</label>
-                  <input
-                    value={draft.invoice_number || ""}
-                    readOnly
-                    placeholder={`Auto-generated: PINV-${invoiceYearSuffix}-000001`}
-                    className="cursor-not-allowed bg-slate-100 text-slate-500"
-                  />
-                  <p className="mt-1 text-xs text-slate-500">
-                    {editingId
-                      ? "Invoice number is preserved for saved purchases."
-                      : "The next purchase invoice is assigned when you save."}
-                  </p>
-                </div>
-
-                <div>
-                  <label className="label">Payment Account</label>
-                  <select value={draft.payment_account_id} onChange={(e) => dispatch(setPurchaseField({ field: "payment_account_id", value: e.target.value }))}>
-                    <option value="">Select account</option>
-                    {accountOptions.map((account) => (
-                      <option key={account.id} value={account.id}>
-                        {account.account_name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="label">Paid Amount</label>
-                  <input value={draft.paid_amount} onChange={(e) => dispatch(setPurchaseField({ field: "paid_amount", value: e.target.value }))} />
-                </div>
-              </div>
-
-              <div>
-                <label className="label">Notes</label>
-                <textarea
-                  value={draft.notes}
-                  onChange={(e) => dispatch(setPurchaseField({ field: "notes", value: e.target.value }))}
-                  rows={4}
-                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none transition focus:border-slate-400 focus:ring-4 focus:ring-slate-100"
-                  placeholder="Add notes for this purchase"
-                />
-              </div>
-
-              <section className="overflow-hidden rounded-2xl border border-slate-200 bg-slate-50/60">
-                <div className="flex flex-col gap-3 border-b border-slate-200 bg-white px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
+            <form className="grid min-h-0 flex-1 overflow-y-auto md:grid-cols-[minmax(0,1fr)_340px] md:overflow-hidden" onSubmit={handleSubmit}>
+              <div className="flex min-h-0 min-w-0 flex-col gap-4 bg-slate-50 p-4 md:overflow-hidden lg:p-5">
+                <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(180px,0.65fr)]">
                   <div>
-                    <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">Purchase Lines</p>
-                    <h4 className="mt-1 font-semibold text-slate-950">Items in this purchase</h4>
+                    <label className="label" htmlFor="purchase-supplier">Supplier</label>
+                    <select id="purchase-supplier" required value={draft.supplier_id} onChange={(e) => dispatch(setPurchaseField({ field: "supplier_id", value: e.target.value }))}>
+                      <option value="">Select supplier</option>
+                      {supplierOptions.map((supplier) => <option key={supplier.id} value={supplier.id}>{supplier.supplier_name}</option>)}
+                    </select>
                   </div>
-                  <button
-                    type="button"
-                    className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-900 bg-slate-950 px-3 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800"
-                    onClick={() => dispatch(addPurchaseLine())}
-                  >
-                    <Plus size={15} className="text-[#ffcf83]" />
-                    Add Line
-                  </button>
+                  <div>
+                    <label className="label" htmlFor="purchase-invoice">Invoice</label>
+                    <input id="purchase-invoice" value={draft.invoice_number || ""} readOnly placeholder={`Auto: PINV-${invoiceYearSuffix}-000001`} className="bg-slate-100 text-slate-500" />
+                  </div>
                 </div>
 
-                <div className="space-y-3 p-4">
-                  {purchaseLines.map((row, index) => {
-                    const quantity = parseFloat(row.quantity) || 0;
-                    const unitCost = parseFloat(row.unit_cost) || 0;
-                    const lineTotal = quantity * unitCost;
-
-                    return (
-                      <div key={index} className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm md:grid-cols-[1.5fr_0.8fr_0.8fr_0.8fr_auto]">
-                        <div>
-                          <label className="label">Item</label>
-                          <select value={row.item_id} onChange={(e) => dispatch(updatePurchaseLine({ index, field: "item_id", value: e.target.value }))}>
-                            <option value="">Select item</option>
-                            {itemOptions.map((item) => (
-                              <option key={item.id} value={item.id}>
-                                {item.item_name}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-
-                        <div>
-                          <label className="label">Quantity</label>
-                          <input
-                            type="number"
-                            step="0.01"
-                            value={row.quantity}
-                            onChange={(e) => dispatch(updatePurchaseLine({ index, field: "quantity", value: e.target.value }))}
-                            placeholder="Quantity"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="label">Unit Cost</label>
-                          <input
-                            type="number"
-                            step="0.01"
-                            value={row.unit_cost}
-                            onChange={(e) => dispatch(updatePurchaseLine({ index, field: "unit_cost", value: e.target.value }))}
-                            placeholder="Unit Cost"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="label">Line Total</label>
-                          <div className="flex min-h-[42px] items-center rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-semibold tabular-nums text-slate-950">
-                            {formatCurrency(lineTotal.toFixed(2))}
+                <section className="flex min-h-[180px] flex-1 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white">
+                  <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
+                    <div className="flex items-center gap-2">
+                      <Boxes size={18} className="text-slate-500" />
+                      <h4 className="text-sm font-bold">Purchase items</h4>
+                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-500">{purchaseLines.length}</span>
+                    </div>
+                    <button type="button" className="inline-flex items-center gap-1.5 rounded-lg bg-slate-950 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800" onClick={() => dispatch(addPurchaseLine())}>
+                      <Plus size={14} className="text-[#ffcf83]" /> Add item
+                    </button>
+                  </div>
+                  <div className="min-h-0 flex-1 overflow-y-auto p-3">
+                    <div className="space-y-2">
+                      {purchaseLines.map((row, index) => {
+                        const lineTotal = (Number(row.quantity) || 0) * (Number(row.unit_cost) || 0);
+                        return (
+                          <div key={index} className="grid grid-cols-2 items-end gap-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3 sm:grid-cols-[minmax(0,1.7fr)_minmax(65px,0.65fr)_minmax(75px,0.8fr)_minmax(80px,0.85fr)_32px]">
+                            <div className="col-span-2 sm:col-span-1">
+                              <label className="label" htmlFor={`purchase-item-${index}`}>Item {index + 1}</label>
+                              <select id={`purchase-item-${index}`} required value={row.item_id} onChange={(e) => dispatch(updatePurchaseLine({ index, field: "item_id", value: e.target.value }))}>
+                                <option value="">Select item</option>
+                                {itemOptions.map((item) => <option key={item.id} value={item.id}>{item.item_name}</option>)}
+                              </select>
+                            </div>
+                            <div>
+                              <label className="label" htmlFor={`purchase-qty-${index}`}>Qty</label>
+                              <input id={`purchase-qty-${index}`} required type="number" min="0.01" step="0.01" value={row.quantity} onChange={(e) => dispatch(updatePurchaseLine({ index, field: "quantity", value: e.target.value }))} />
+                            </div>
+                            <div>
+                              <label className="label" htmlFor={`purchase-cost-${index}`}>Unit cost</label>
+                              <input id={`purchase-cost-${index}`} required type="number" min="0.01" step="0.01" value={row.unit_cost} onChange={(e) => dispatch(updatePurchaseLine({ index, field: "unit_cost", value: e.target.value }))} />
+                            </div>
+                            <div>
+                              <span className="label">Amount</span>
+                              <div className="flex h-[38px] items-center text-sm font-bold tabular-nums">{formatCurrency(lineTotal)}</div>
+                            </div>
+                            <button type="button" aria-label={`Remove item ${index + 1}`} title="Remove item" disabled={purchaseLines.length === 1} className="mb-0.5 flex h-8 w-8 items-center justify-center justify-self-end rounded-lg text-red-500 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-30" onClick={() => dispatch(removePurchaseLine(index))}><Trash2 size={16} /></button>
                           </div>
-                        </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 justify-between border-t border-slate-200 bg-slate-50 px-4 py-2.5 text-sm">
+                    <span className="text-slate-500">{purchaseLines.length} item lines</span>
+                    <span className="font-bold tabular-nums">Subtotal {formatCurrency(draftSubtotal)}</span>
+                  </div>
+                </section>
+                <details className="shrink-0 rounded-xl border border-slate-200 bg-white px-4 py-2.5">
+                  <summary className="cursor-pointer text-xs font-semibold text-slate-500">Notes (optional){draft.notes ? " - added" : ""}</summary>
+                  <textarea aria-label="Purchase notes" value={draft.notes || ""} onChange={(e) => dispatch(setPurchaseField({ field: "notes", value: e.target.value }))} rows={2} className="mt-2" placeholder="Add a note for this purchase" />
+                </details>
+              </div>
 
-                        <div className="flex items-end">
-                          <button
-                            type="button"
-                            className="inline-flex h-[42px] items-center justify-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3 text-sm font-semibold text-red-600 transition hover:bg-red-100"
-                            onClick={() => dispatch(removePurchaseLine(index))}
-                          >
-                            <Trash2 size={15} />
-                            Remove
-                          </button>
-                        </div>
+              <aside aria-label="Bill and payment" className="flex min-h-0 flex-col border-t border-slate-200 bg-white md:border-l md:border-t-0">
+                <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+                  <div>
+                    <p className="text-xs font-bold uppercase tracking-wider text-slate-500">Bill summary</p>
+                    <div className="mt-3 grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="label" htmlFor="purchase-discount">Discount</label>
+                        <input id="purchase-discount" type="number" min="0" max={draftSubtotal} step="0.01" value={draft.discount_amount || "0"} onChange={(e) => dispatch(setPurchaseField({ field: "discount_amount", value: e.target.value }))} />
                       </div>
-                    );
-                  })}
+                      <div>
+                        <label className="label" htmlFor="purchase-tax">Tax</label>
+                        <input id="purchase-tax" type="number" min="0" step="0.01" value={draft.tax_amount || "0"} onChange={(e) => dispatch(setPurchaseField({ field: "tax_amount", value: e.target.value }))} />
+                      </div>
+                    </div>
+                    <div className="mt-3 rounded-xl bg-slate-950 px-4 py-3 text-white">
+                      <div className="flex items-center justify-between">
+                        <span className="text-sm font-medium">Bill total</span>
+                        <span aria-live="polite" className="text-xl font-bold tabular-nums text-[#ffcf83]">{formatCurrency(draftTotal)}</span>
+                      </div>
+                      <div className="mt-2 flex items-center justify-between border-t border-white/15 pt-2 text-xs">
+                        <span className="text-slate-300">Balance due</span>
+                        <span aria-live="polite" className="font-bold tabular-nums">{formatCurrency(draftBalanceDue)}</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div>
+                    <div className="mb-1 flex items-center justify-between">
+                      <label className="label !mb-0" htmlFor="purchase-paid-amount">Pay now</label>
+                      <button type="button" className="text-xs font-semibold underline" onClick={() => { dispatch(setPurchaseField({ field: "paid_amount", value: draftTotal.toFixed(2) })); setPaymentError(""); }}>Pay full</button>
+                    </div>
+                    <input id="purchase-paid-amount" type="number" min="0" max={draftTotal} step="0.01" value={draft.paid_amount} onChange={(e) => { dispatch(setPurchaseField({ field: "paid_amount", value: e.target.value })); setPaymentError(""); }} />
+                  </div>
+                  <div>
+                  <label className="label" htmlFor="purchase-payment-account">Payment Account {draftPaidAmount > 0 ? "(required)" : "(optional)"}</label>
+                  <select id="purchase-payment-account" required={draftPaidAmount > 0} value={selectedPaymentAccount?.account_type || pendingPaymentType} onChange={(event) => {
+                    const choice = paymentChoices.find((choice) => choice.type === event.target.value);
+                    setPendingPaymentType(choice.type);
+                    dispatch(setPurchaseField({ field: "payment_account_id", value: choice.account ? String(choice.account.id) : "" }));
+                    dispatch(setPurchaseField({ field: "payment_method", value: choice.type === "bank" ? "bank_transfer" : "cash" }));
+                    setPaymentError("");
+                  }}>
+                    <option value="" disabled hidden>Select payment account</option>
+                    {paymentChoices.map((choice) => <option key={choice.type} value={choice.type}>{choice.label}</option>)}
+                  </select>
+                  <p className="mt-1 text-xs text-slate-500">Pay 0 to save as an unpaid purchase.</p>
+                  {paymentError ? <p role="alert" className="mt-2 text-sm text-red-600">{paymentError}</p> : null}
+
                 </div>
-              </section>
-
-              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                <div className="grid gap-3 sm:grid-cols-3">
-                  <DetailBlock label="Draft Subtotal" value={formatCurrency(draftSubtotal)} />
-                  <DetailBlock label="Paid Amount" value={formatCurrency(draftPaidAmount)} />
-                  <DetailBlock label="Estimated Due" value={formatCurrency(draftBalanceDue)} />
+                  {error ? <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs font-medium text-red-700">{error}</p> : null}
                 </div>
-              </div>
-
-              {error ? <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700">{error}</p> : null}
-
-              <div className="flex flex-col-reverse gap-3 border-t border-slate-200 pt-5 sm:flex-row sm:justify-end">
-                <button type="button" className="secondary-btn" onClick={editingId ? handleCancelEdit : handleClosePurchaseModal}>
-                  Cancel
-                </button>
-                <button
-                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-slate-950 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
-                  type="submit"
-                  disabled={submitting}
-                >
-                  <Save size={16} className="text-[#ffcf83]" />
-                  {submitting ? "Saving..." : editingId ? "Update Purchase" : "Submit Purchase"}
-                </button>
-              </div>
+                <div className="shrink-0 space-y-2 border-t border-slate-200 bg-white p-4">
+                  <button className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-950 px-4 py-3 text-sm font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60" type="submit" disabled={submitting}>
+                    <Save size={16} className="text-[#ffcf83]" />
+                    {submitting ? "Saving..." : editingId ? "Update Purchase" : "Save Purchase"}
+                  </button>
+                  <button type="button" className="w-full text-xs font-semibold text-slate-500 hover:text-slate-950" onClick={editingId ? handleCancelEdit : handleClosePurchaseModal}>Cancel</button>
+                </div>
+              </aside>
             </form>
           </div>
         </div>

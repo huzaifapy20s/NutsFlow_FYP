@@ -1,3 +1,4 @@
+import ActionMenu from "../../components/ActionMenu";
 import { useEffect, useMemo, useState, useRef } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import {
@@ -486,7 +487,7 @@ export default function SupplierPage() {
                         </div>
                       </td>
                       <td className="px-5 py-4 text-right align-middle">
-                        <div className="relative inline-block text-left">
+                        <ActionMenu open={activeActionItem === supplier.id} onClose={() => setActiveActionItem(null)}>
                           <button
                             type="button"
                             className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm transition hover:border-slate-300 hover:bg-slate-50"
@@ -497,7 +498,7 @@ export default function SupplierPage() {
                           </button>
 
                           {activeActionItem === supplier.id ? (
-                            <div className="absolute right-0 z-20 mt-2 min-w-[180px] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl">
+                            <div className="bg-white">
                               <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-3 py-2">
                                 <span className="text-sm font-semibold text-slate-700">Quick actions</span>
                                 <button
@@ -537,7 +538,7 @@ export default function SupplierPage() {
                               </div>
                             </div>
                           ) : null}
-                        </div>
+                        </ActionMenu>
                       </td>
                     </tr>
                   );

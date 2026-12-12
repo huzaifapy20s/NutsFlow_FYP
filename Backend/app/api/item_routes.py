@@ -1,8 +1,8 @@
 from flask import Blueprint, request
 from flask_jwt_extended import jwt_required
-from uuid import uuid4
 
 from app.models import Item, db
+from app.services.sku_service import generate_sku
 from app.utils.api_response import error_response, success_response
 from app.utils.validators import parse_decimal, require_fields
 
@@ -57,7 +57,6 @@ def create_item():
 
         item = Item(
             item_name=payload["item_name"].strip(),
-            sku=f"SKU-{uuid4().hex.upper()}",
             category=payload["category"].strip(),
             unit=payload["unit"].strip(),
             average_cost=parse_decimal(payload["average_cost"], "average_cost", allow_zero=True),
@@ -66,6 +65,7 @@ def create_item():
             low_stock_threshold=parse_decimal(payload["low_stock_threshold"], "low_stock_threshold", allow_zero=True),
         )
 
+        item.sku = generate_sku()
         db.session.add(item)
         db.session.commit()
 

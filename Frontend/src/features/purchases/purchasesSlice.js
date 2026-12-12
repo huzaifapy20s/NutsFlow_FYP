@@ -21,9 +21,9 @@ export const fetchPurchases = createAsyncThunk("purchases/fetchPurchases", async
   }
 });
 
-export const submitPurchase = createAsyncThunk("purchases/submitPurchase", async (_, { getState, rejectWithValue }) => {
+export const submitPurchase = createAsyncThunk("purchases/submitPurchase", async (purchaseDraft, { getState, rejectWithValue }) => {
   try {
-    const payload = getState().purchases.draft;
+    const payload = purchaseDraft ?? getState().purchases.draft;
     const response = await axiosClient.post("/api/purchases", payload);
     return response.data.data;
   } catch (error) {

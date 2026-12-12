@@ -1,3 +1,4 @@
+import ActionMenu from "../../components/ActionMenu";
 ﻿import { useEffect, useState, useRef } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { useLocation } from "react-router-dom";
@@ -88,9 +89,12 @@ export default function ItemPage() {
   const [undoItemId, setUndoItemId] = useState(null);
   const [errors, setErrors] = useState({});
   const [searchTerm, setSearchTerm] = useState("");
+  const [isAddingCategory, setIsAddingCategory] = useState(false);
   const undoTimerRef = useRef(null);
 
   const safeItems = Array.isArray(list) ? list : [];
+  const categories = [...new Set(safeItems.map((item) => item.category?.trim()).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b));
   const normalizedSearch = searchTerm.trim().toLowerCase();
   const filteredItems = normalizedSearch
     ? safeItems.filter((item) => {
@@ -196,6 +200,7 @@ export default function ItemPage() {
   }, [dispatch]);
 
   const handleOpenCreateModal = () => {
+    setIsAddingCategory(false);
     dispatch(resetItemDraft());
     setErrors({});
     setActiveActionItem(null);
@@ -204,6 +209,7 @@ export default function ItemPage() {
   };
 
   const handleCloseItemModal = () => {
+    setIsAddingCategory(false);
     dispatch(resetItemDraft());
     setErrors({});
     setActiveActionItem(null);
@@ -242,6 +248,7 @@ export default function ItemPage() {
   };
 
   const handleEdit = (item) => {
+    setIsAddingCategory(false);
     dispatch(editItem(item));
     setActiveActionItem(null);
     setErrors({});
@@ -499,7 +506,7 @@ export default function ItemPage() {
                       {formatCurrency(item.sale_price)}
                     </td>
                     <td className="px-5 py-4 text-right align-middle">
-                      <div className="relative inline-block text-left">
+                      <ActionMenu open={activeActionItem === item.id} onClose={() => setActiveActionItem(null)}>
                         <button
                           type="button"
                           className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm transition hover:border-slate-300 hover:bg-slate-50"
@@ -510,7 +517,7 @@ export default function ItemPage() {
                         </button>
 
                         {activeActionItem === item.id ? (
-                          <div className="absolute right-0 z-20 mt-2 min-w-[180px] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl">
+                          <div className="bg-white">
                             <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-3 py-2">
                               <span className="text-sm font-semibold text-slate-700">Quick actions</span>
                               <button
@@ -550,7 +557,7 @@ export default function ItemPage() {
                             </div>
                           </div>
                         ) : null}
-                      </div>
+                      </ActionMenu>
                     </td>
                   </tr>
                 ))}
@@ -633,8 +640,43 @@ export default function ItemPage() {
                 <div className="grid gap-4 sm:grid-cols-2">
                   {inputFields.map(([field, label, type, placeholder]) => (
                     <div key={field}>
-                      <label className="label">{label}</label>
-                      <input
+                      <label className="label" htmlFor={`item-${field}`}>{label}</label>
+                      {field === "category" ? (
+                        <>
+                          <select
+                            id="item-category"
+                            value={isAddingCategory ? "__new_category__" : draft.category || ""}
+                            onChange={(event) => {
+                              const value = event.target.value;
+                              setIsAddingCategory(value === "__new_category__");
+                              handleFieldChange("category", value === "__new_category__" ? "" : value);
+                            }}
+                            className={`mt-1.5 w-full rounded-xl border bg-white px-3 py-2.5 shadow-sm ${errors.category ? "border-red-300" : "border-slate-300"}`}
+                          >
+                            <option value="">Select a category</option>
+                            {categories.map((category) => (
+                              <option key={category} value={category}>{category}</option>
+                            ))}
+                            <option value="__new_category__">+ Add new category</option>
+                          </select>
+                          {isAddingCategory ? (
+                            <div className="mt-3">
+                              <label className="label" htmlFor="item-new-category">New category name</label>
+                              <input
+                                id="item-new-category"
+                                type="text"
+                                maxLength={100}
+                                value={draft.category || ""}
+                                onChange={(event) => handleFieldChange("category", event.target.value)}
+                                placeholder="Enter new category name"
+                                className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-2.5 shadow-sm"
+                              />
+                              <p className="mt-1.5 text-xs text-slate-500">Added when you save the item.</p>
+                            </div>
+                          ) : null}
+                        </>
+                      ) : <input
+                        id={`item-${field}`}
                         type={type}
                         step={type === "number" ? "0.01" : undefined}
                         min={type === "number" ? "0" : undefined}
@@ -647,7 +689,7 @@ export default function ItemPage() {
                             ? "border-red-300 focus:border-red-500 focus:ring-red-100"
                             : "border-slate-300 focus:border-slate-500 focus:ring-slate-200"
                         }`}
-                      />
+                      />}
                       {errors[field] ? <p className="mt-1.5 text-sm font-medium text-red-500">{errors[field]}</p> : null}
                     </div>
                   ))}
@@ -657,7 +699,11 @@ export default function ItemPage() {
                   <button className="secondary-btn" type="button" onClick={handleCloseItemModal}>
                     Cancel
                   </button>
-                  <button className="secondary-btn" type="button" onClick={() => dispatch(resetItemDraft())}>
+                  <button className="secondary-btn" type="button" onClick={() => {
+                    dispatch(resetItemDraft());
+                    setIsAddingCategory(false);
+                    setErrors({});
+                  }}>
                     Reset
                   </button>
                   {editingId ? (

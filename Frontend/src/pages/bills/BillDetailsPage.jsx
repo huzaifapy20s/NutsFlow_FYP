@@ -1,3 +1,4 @@
+import ActionMenu from "../../components/ActionMenu";
 import { useEffect, useMemo, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
@@ -395,7 +396,7 @@ export default function BillDetailsPage() {
                           <StatusBadge status={bill.payment_status} />
                         </td>
                         <td className="px-5 py-4 text-right align-middle">
-                          <div className="relative inline-block text-left">
+                          <ActionMenu open={activeActionBill === bill.id} onClose={() => setActiveActionBill(null)}>
                             <button
                               type="button"
                               className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm transition hover:border-slate-300 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
@@ -411,7 +412,7 @@ export default function BillDetailsPage() {
                             </button>
 
                             {activeActionBill === bill.id ? (
-                              <div className="absolute right-0 z-20 mt-2 min-w-[180px] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl">
+                              <div className="bg-white">
                                 <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-3 py-2">
                                   <span className="text-sm font-semibold text-slate-700">
                                     Quick actions
@@ -453,7 +454,7 @@ export default function BillDetailsPage() {
                                 </div>
                               </div>
                             ) : null}
-                          </div>
+                          </ActionMenu>
                         </td>
                       </tr>
                     );
