@@ -35,7 +35,8 @@ export const fetchItems = createAsyncThunk("items/fetchItems", async (_, { rejec
 
 export const createItem = createAsyncThunk("items/createItem", async (_, { getState, rejectWithValue }) => {
   try {
-    const payload = getState().items.draft;
+    const payload = { ...getState().items.draft };
+    delete payload.sku;
     await axiosClient.post("/api/items", payload);
     return true;
   } catch (error) {

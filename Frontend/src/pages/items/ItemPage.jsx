@@ -136,7 +136,6 @@ export default function ItemPage() {
     const newErrors = {};
     const requiredFields = [
       "item_name",
-      "sku",
       "category",
       "unit",
       "average_cost",
@@ -144,6 +143,8 @@ export default function ItemPage() {
       "stock_quantity",
       "low_stock_threshold",
     ];
+
+    if (editingId) requiredFields.push("sku");
 
     requiredFields.forEach((field) => {
       if (!draft[field] || String(draft[field]).trim() === "") {
@@ -306,7 +307,7 @@ export default function ItemPage() {
 
   const inputFields = [
     ["item_name", "Item Name", "text", "Enter item name (e.g., Almonds)"],
-    ["sku", "SKU", "text", "Enter unique SKU (e.g., ALM-001)"],
+    ["sku", "SKU", "text", editingId ? "Enter unique SKU" : "Auto-generated when saved"],
     ["category", "Category", "text", "Enter category (e.g., Nuts)"],
     ["unit", "Unit", "text", "Enter unit (e.g., kg)"],
     ["average_cost", "Average Cost", "number", "Enter average cost per unit"],
@@ -638,6 +639,7 @@ export default function ItemPage() {
                         step={type === "number" ? "0.01" : undefined}
                         min={type === "number" ? "0" : undefined}
                         value={draft[field] ?? ""}
+                        readOnly={field === "sku" && !editingId}
                         placeholder={placeholder}
                         onChange={(e) => handleFieldChange(field, e.target.value)}
                         className={`mt-1.5 border px-3 py-2.5 shadow-sm ${

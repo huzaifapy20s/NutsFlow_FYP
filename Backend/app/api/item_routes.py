@@ -1,5 +1,6 @@
 from flask import Blueprint, request
 from flask_jwt_extended import jwt_required
+from uuid import uuid4
 
 from app.models import Item, db
 from app.utils.api_response import error_response, success_response
@@ -46,7 +47,6 @@ def create_item():
 
         require_fields(payload, [
             "item_name",
-            "sku",
             "category",
             "unit",
             "average_cost",
@@ -57,7 +57,7 @@ def create_item():
 
         item = Item(
             item_name=payload["item_name"].strip(),
-            sku=payload["sku"].strip(),
+            sku=f"SKU-{uuid4().hex.upper()}",
             category=payload["category"].strip(),
             unit=payload["unit"].strip(),
             average_cost=parse_decimal(payload["average_cost"], "average_cost", allow_zero=True),
@@ -69,7 +69,7 @@ def create_item():
         db.session.add(item)
         db.session.commit()
 
-        return success_response({"id": item.id}, "Item created successfully.", 201)
+        return success_response({"id": item.id, "sku": item.sku}, "Item created successfully.", 201)
     except KeyError as exc:
         db.session.rollback()
         return error_response(f"Missing required field: {exc.args[0]}", 400)
