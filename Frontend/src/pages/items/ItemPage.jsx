@@ -90,10 +90,13 @@ export default function ItemPage() {
   const [errors, setErrors] = useState({});
   const [searchTerm, setSearchTerm] = useState("");
   const [isAddingCategory, setIsAddingCategory] = useState(false);
+  const [isAddingUnit, setIsAddingUnit] = useState(false);
   const undoTimerRef = useRef(null);
 
   const safeItems = Array.isArray(list) ? list : [];
   const categories = [...new Set(safeItems.map((item) => item.category?.trim()).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b));
+  const units = [...new Set(["kg", ...safeItems.map((item) => item.unit?.trim())].filter(Boolean))]
     .sort((a, b) => a.localeCompare(b));
   const normalizedSearch = searchTerm.trim().toLowerCase();
   const filteredItems = normalizedSearch
@@ -200,6 +203,7 @@ export default function ItemPage() {
   }, [dispatch]);
 
   const handleOpenCreateModal = () => {
+    setIsAddingUnit(false);
     setIsAddingCategory(false);
     dispatch(resetItemDraft());
     setErrors({});
@@ -209,6 +213,7 @@ export default function ItemPage() {
   };
 
   const handleCloseItemModal = () => {
+    setIsAddingUnit(false);
     setIsAddingCategory(false);
     dispatch(resetItemDraft());
     setErrors({});
@@ -248,6 +253,7 @@ export default function ItemPage() {
   };
 
   const handleEdit = (item) => {
+    setIsAddingUnit(false);
     setIsAddingCategory(false);
     dispatch(editItem(item));
     setActiveActionItem(null);
@@ -675,6 +681,39 @@ export default function ItemPage() {
                             </div>
                           ) : null}
                         </>
+                      ) : field === "unit" ? (
+                        <>
+                          <select
+                            id="item-unit"
+                            value={isAddingUnit ? "__new_unit__" : draft.unit || ""}
+                            aria-invalid={Boolean(errors.unit)}
+                            onChange={(event) => {
+                              const value = event.target.value;
+                              setIsAddingUnit(value === "__new_unit__");
+                              handleFieldChange("unit", value === "__new_unit__" ? "" : value);
+                            }}
+                            className={`mt-1.5 w-full rounded-xl border bg-white px-3 py-2.5 shadow-sm ${errors.unit ? "border-red-300" : "border-slate-300"}`}
+                          >
+                            <option value="">Select a unit</option>
+                            {units.map((unit) => <option key={unit} value={unit}>{unit}</option>)}
+                            <option value="__new_unit__">+ Add new unit</option>
+                          </select>
+                          {isAddingUnit ? (
+                            <div className="mt-3">
+                              <label className="label" htmlFor="item-new-unit">New unit name</label>
+                              <input
+                                id="item-new-unit"
+                                type="text"
+                                maxLength={30}
+                                value={draft.unit || ""}
+                                onChange={(event) => handleFieldChange("unit", event.target.value)}
+                                placeholder="e.g. gram, packet, box"
+                                className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-2.5 shadow-sm"
+                              />
+                              <p className="mt-1.5 text-xs text-slate-500">Added when you save the item.</p>
+                            </div>
+                          ) : null}
+                        </>
                       ) : <input
                         id={`item-${field}`}
                         type={type}
@@ -702,6 +741,7 @@ export default function ItemPage() {
                   <button className="secondary-btn" type="button" onClick={() => {
                     dispatch(resetItemDraft());
                     setIsAddingCategory(false);
+                    setIsAddingUnit(false);
                     setErrors({});
                   }}>
                     Reset

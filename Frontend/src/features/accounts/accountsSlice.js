@@ -1,6 +1,14 @@
 import { createAsyncThunk, createSlice } from "@reduxjs/toolkit";
 import axiosClient from "../../api/axiosClient";
 
+const readAccountList = (response) => {
+  const data = response.data?.data;
+  if (Array.isArray(data)) return data;
+  // Older backend versions serialize an empty list as an empty object.
+  if (data && typeof data === "object" && Object.keys(data).length === 0) return [];
+  throw new Error("The server returned an invalid account list.");
+};
+
 const getApiErrorMessage = (error, fallback) => {
   const data = error?.response?.data;
 
@@ -18,7 +26,7 @@ const getApiErrorMessage = (error, fallback) => {
 export const fetchChartOfAccounts = createAsyncThunk("accounts/fetchChartOfAccounts", async (_, { rejectWithValue }) => {
   try {
     const response = await axiosClient.get("/api/accounts/chart-of-accounts");
-    return response.data.data;
+    return readAccountList(response);
   } catch (error) {
     return rejectWithValue(getApiErrorMessage(error, "Failed to fetch chart of accounts."));
   }
@@ -27,7 +35,7 @@ export const fetchChartOfAccounts = createAsyncThunk("accounts/fetchChartOfAccou
 export const fetchFinancialAccounts = createAsyncThunk("accounts/fetchFinancialAccounts", async (_, { rejectWithValue }) => {
   try {
     const response = await axiosClient.get("/api/accounts/financial-accounts");
-    return response.data.data;
+    return readAccountList(response);
   } catch (error) {
     return rejectWithValue(getApiErrorMessage(error, "Failed to fetch financial accounts."));
   }
@@ -36,7 +44,7 @@ export const fetchFinancialAccounts = createAsyncThunk("accounts/fetchFinancialA
 export const fetchCustomerAccounts = createAsyncThunk("accounts/fetchCustomerAccounts", async (_, { rejectWithValue }) => {
   try {
     const response = await axiosClient.get("/api/customers");
-    return response.data.data.map((customer) => ({
+    return readAccountList(response).map((customer) => ({
       id: customer.id,
       account_name: customer.full_name,
       account_type: "asset",
@@ -52,7 +60,7 @@ export const fetchCustomerAccounts = createAsyncThunk("accounts/fetchCustomerAcc
 export const fetchSupplierAccounts = createAsyncThunk("accounts/fetchSupplierAccounts", async (_, { rejectWithValue }) => {
   try {
     const response = await axiosClient.get("/api/suppliers");
-    return response.data.data.map((supplier) => ({
+    return readAccountList(response).map((supplier) => ({
       id: supplier.id,
       account_name: supplier.supplier_name,
       account_type: "liability",

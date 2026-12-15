@@ -6,7 +6,7 @@ def success_response(data=None, message="", status_code=200):
         jsonify(
             {
                 "status": "success",
-                "data": data or {},
+                "data": data if data is not None else {},
                 "message": message,
             }
         ),
@@ -19,7 +19,7 @@ def error_response(message="", status_code=400, data=None):
         jsonify(
             {
                 "status": "error",
-                "data": data or {},
+                "data": data if data is not None else {},
                 "message": message,
             }
         ),
