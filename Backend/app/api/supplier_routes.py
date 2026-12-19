@@ -4,6 +4,7 @@ from flask_jwt_extended import jwt_required
 from app.models import Supplier, db
 from app.utils.api_response import error_response, success_response
 from app.utils.validators import parse_decimal
+from app.services.listing_service import listing_response
 
 supplier_bp = Blueprint("supplier_bp", __name__)
 
@@ -11,6 +12,7 @@ supplier_bp = Blueprint("supplier_bp", __name__)
 @supplier_bp.get("")
 @jwt_required()
 def list_suppliers():
+    if request.args.get("lookup") != "true": return listing_response("suppliers")
     suppliers = (
         Supplier.query.filter_by(is_active=True)
         .order_by(Supplier.created_at.asc(), Supplier.id.asc())

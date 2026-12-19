@@ -1,4 +1,12 @@
-import { createElement, useEffect, useMemo, useState } from "react";
+import ModalFrame from "../../components/common/ModalFrame";
+import useServerList from "../../hooks/useServerList";
+import SearchToolbar from "../../components/common/SearchToolbar";
+import Pagination from "../../components/common/Pagination";
+import ListFeedback from "../../components/common/ListFeedback";
+import ResponsiveTable from "../../components/common/ResponsiveTable";
+import CompactPageHeader from "../../components/common/CompactPageHeader";
+import CompactStatsCard from "../../components/common/CompactStatsCard";
+import { useEffect, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import {
   Banknote,
@@ -17,17 +25,13 @@ import {
 } from "../../features/accounts/accountsSlice";
 import {
   createExpense,
-  fetchExpenses,
   setExpenseField,
 } from "../../features/expenses/expensesSlice";
 import { formatCurrency } from "../../utils/formatters";
 
 const accentColor = "#ffcf83";
 
-function toNumber(value) {
-  const num = Number(value ?? 0);
-  return Number.isFinite(num) ? num : 0;
-}
+
 
 function formatDate(value) {
   if (!value) return "—";
@@ -36,38 +40,11 @@ function formatDate(value) {
   return date.toLocaleDateString();
 }
 
-function ExpenseMetric({ title, value, helper, icon, accent = false }) {
-  return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-md">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">
-            {title}
-          </p>
-          <p className="mt-3 text-2xl font-bold tracking-tight text-slate-950">
-            {value}
-          </p>
-          {helper ? (
-            <p className="mt-2 text-sm leading-5 text-slate-500">{helper}</p>
-          ) : null}
-        </div>
-        <div
-          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border ${
-            accent
-              ? "border-[#ffcf83] bg-[#ffcf83]/30 text-slate-950"
-              : "border-slate-200 bg-slate-50 text-slate-700"
-          }`}
-        >
-          {icon ? createElement(icon, { size: 20, strokeWidth: 2 }) : null}
-        </div>
-      </div>
-    </div>
-  );
-}
+const ExpenseMetric = CompactStatsCard;
 
 export default function ExpensePage() {
   const dispatch = useDispatch();
-  const { list, draft, submitting, loading, error } = useSelector(
+  const { draft, submitting, error } = useSelector(
     (state) => state.expenses,
   );
   const { chartAccounts, financialAccounts } = useSelector(
@@ -75,32 +52,12 @@ export default function ExpensePage() {
   );
   const [expenseModalOpen, setExpenseModalOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
-  const expenses = useMemo(() => (Array.isArray(list) ? list : []), [list]);
-  const normalizedSearch = searchTerm.trim().toLowerCase();
-  const filteredExpenses = useMemo(() => {
-    if (!normalizedSearch) return expenses;
+  const [sort, setSort] = useState("id:asc");
+  const listing = useServerList("/api/expenses", { search: searchTerm, sort_by: sort.split(":")[0], sort_order: sort.split(":")[1] });
+  const expenses = listing.rows;
+  const filteredExpenses = listing.rows;
 
-    return expenses.filter((expense) => {
-      const expenseDate = formatDate(expense.expense_date);
-      const searchableText = [
-        expense.id,
-        expense.description,
-        expense.expense_date,
-        expenseDate,
-        expense.reference_number,
-        expense.amount,
-      ]
-        .filter((value) => value !== null && value !== undefined)
-        .join(" ")
-        .toLowerCase();
-
-      return searchableText.includes(normalizedSearch);
-    });
-  }, [expenses, normalizedSearch]);
-  const filteredExpenseAmount = filteredExpenses.reduce(
-    (sum, expense) => sum + toNumber(expense.amount),
-    0,
-  );
+  const loading = listing.loading;
   const expenseAccounts = Array.isArray(chartAccounts)
     ? chartAccounts.filter((account) => account.account_type === "expense")
     : [];
@@ -109,33 +66,16 @@ export default function ExpensePage() {
     : [];
 
   useEffect(() => {
-    dispatch(fetchExpenses());
-    dispatch(fetchChartOfAccounts());
-    dispatch(fetchFinancialAccounts());
-  }, [dispatch]);
+    if (!expenseModalOpen) return;
+    dispatch(fetchChartOfAccounts()); dispatch(fetchFinancialAccounts());
+  }, [dispatch, expenseModalOpen]);
 
-  const expenseStats = useMemo(() => {
-    const totalAmount = expenses.reduce(
-      (sum, expense) => sum + toNumber(expense.amount),
-      0,
-    );
-    const todayKey = new Date().toISOString().slice(0, 7);
-    const currentMonthAmount = expenses.reduce((sum, expense) => {
-      const expenseMonth = String(expense.expense_date || "").slice(0, 7);
-      return expenseMonth === todayKey ? sum + toNumber(expense.amount) : sum;
-    }, 0);
-    const largestExpense = expenses.reduce(
-      (max, expense) => Math.max(max, toNumber(expense.amount)),
-      0,
-    );
-
-    return { totalAmount, currentMonthAmount, largestExpense };
-  }, [expenses]);
+  const expenseStats = { totalAmount: listing.summary.total_amount || "0", currentMonthAmount: listing.summary.current_month || "0", largestExpense: listing.summary.largest_expense || "0" };
 
   const handleSubmit = async (event) => {
     event.preventDefault();
     const result = await dispatch(createExpense());
-    dispatch(fetchExpenses());
+    listing.reload();
     if (!result?.error) {
       setExpenseModalOpen(false);
     }
@@ -143,49 +83,12 @@ export default function ExpensePage() {
 
   return (
     <div className="space-y-6">
-      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <div
-          className="h-1.5 w-full"
-          style={{ backgroundColor: accentColor }}
-        />
-        <div className="flex flex-col gap-5 p-6 lg:flex-row lg:items-center lg:justify-between">
-          <div>
-            <div className="mb-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">
-              <span
-                className="h-2 w-2 rounded-full"
-                style={{ backgroundColor: accentColor }}
-              />
-              Expense Management
-            </div>
-            <h1 className="text-3xl font-bold tracking-tight text-slate-950">
-              Expenses
-            </h1>
-            <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">
-              Record operating expenses, select payment accounts, and review all
-              posted expense entries in a clean workspace.
-            </p>
-          </div>
+      <CompactPageHeader title="Expenses" subtitle="Operating costs and payment accounts" />
 
-          <div className="rounded-2xl border border-slate-200 bg-slate-950 px-5 py-4 text-white shadow-sm sm:min-w-[260px]">
-            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-400">
-              Total Expenses
-            </p>
-            <div className="mt-2 flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-700 bg-white/10 text-[#ffcf83]">
-                <WalletCards size={18} />
-              </div>
-              <p className="text-lg font-bold text-white">
-                {formatCurrency(expenseStats.totalAmount)}
-              </p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+      <div className="stats-grid">
         <ExpenseMetric
           title="Total records"
-          value={expenses.length}
+          value={listing.summary.records || 0}
           helper="Saved expense entries"
           icon={ReceiptText}
           accent
@@ -204,79 +107,19 @@ export default function ExpensePage() {
         />
         <ExpenseMetric
           title="Expense accounts"
-          value={expenseAccounts.length}
+          value={listing.summary.expense_account_count || 0}
           helper="Available categories"
           icon={FileText}
         />
+      <ExpenseMetric title="Total Expenses" value={formatCurrency(expenseStats.totalAmount)} icon={WalletCards} />
       </div>
 
       <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
-        <div className="flex flex-col gap-3 border-b border-slate-200 px-6 py-5 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h2 className="text-lg font-bold text-slate-950">
-              Expense Directory
-            </h2>
-            <p className="mt-1 text-sm text-slate-500">
-              All saved expenses with dates, references, and amounts.
-            </p>
-          </div>
-          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:justify-end">
-            <div className="relative w-full sm:w-80">
-              <Search
-                size={16}
-                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
-              />
-              <input
-                type="search"
-                value={searchTerm}
-                onChange={(event) => setSearchTerm(event.target.value)}
-                placeholder="Search expense, date, reference..."
-                className="no-native-search-clear h-10 rounded-xl border-slate-200 bg-slate-50 pl-9 pr-10 text-sm font-medium"
-              />
-              {searchTerm ? (
-                <button
-                  type="button"
-                  onClick={() => setSearchTerm("")}
-                  aria-label="Clear expense search"
-                  className="absolute right-2 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 hover:bg-white hover:text-slate-700"
-                >
-                  <X size={14} />
-                </button>
-              ) : null}
-            </div>
-            <div className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-semibold text-slate-600">
-              <span
-                className="h-2 w-2 rounded-full"
-                style={{ backgroundColor: accentColor }}
-              />
-              {filteredExpenses.length}
-              {normalizedSearch ? ` of ${expenses.length}` : ""} records
-            </div>
-            <div className="inline-flex w-fit items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-slate-600">
-              <WalletCards size={14} className="text-slate-500" />
-              {formatCurrency(filteredExpenseAmount)}
-            </div>
-            <button
-              type="button"
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-slate-950 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800"
-              onClick={() => setExpenseModalOpen(true)}
-            >
-              <Plus size={16} />
-              Add Expense
-            </button>
-          </div>
-        </div>
-
-        {loading ? (
-          <div className="px-6 py-14 text-center">
-            <div className="mx-auto h-9 w-9 animate-spin rounded-full border-b-2 border-slate-900" />
-            <p className="mt-4 text-sm font-semibold text-slate-700">
-              Loading expenses...
-            </p>
-          </div>
-        ) : filteredExpenses.length > 0 ? (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[850px] text-left text-sm">
+        <SearchToolbar value={searchTerm} onChange={setSearchTerm} placeholder="Search expense, date or reference..." count={listing.pagination?.total_records} sort={sort} onSort={setSort} sortOptions={[["id:asc","Record order"],["date:desc","Latest first"],["amount:desc","Highest amount"]]}><button type="button" className="primary-btn" onClick={() => setExpenseModalOpen(true)}><Plus size={14} />Add Expense</button></SearchToolbar>
+        <ListFeedback list={listing} />
+        {listing.error || (loading && !filteredExpenses.length) ? null : filteredExpenses.length > 0 ? (
+          <div className="">
+            <ResponsiveTable><table className="w-full text-left text-sm">
               <thead className="border-b border-slate-200 bg-slate-50/80 text-xs uppercase tracking-[0.12em] text-slate-500">
                 <tr>
                   <th className="px-5 py-4 font-semibold">No.</th>
@@ -294,7 +137,7 @@ export default function ExpensePage() {
                   >
                     <td className="px-5 py-4 align-middle text-slate-500">
                       <span className="inline-flex h-7 min-w-7 items-center justify-center rounded-full border border-slate-200 bg-slate-50 px-2 text-xs font-semibold text-slate-600">
-                        {index + 1}
+                        {listing.offset + index + 1}
                       </span>
                     </td>
                     <td className="px-5 py-4 align-middle">
@@ -303,7 +146,7 @@ export default function ExpensePage() {
                           <ReceiptText size={16} />
                         </div>
                         <div className="min-w-0">
-                          <p className="max-w-[280px] truncate font-bold text-slate-950">
+                          <p className="break-words font-bold text-slate-950">
                             {expense.description || "Expense entry"}
                           </p>
                           <p className="mt-1 text-xs font-medium text-slate-500">
@@ -329,7 +172,7 @@ export default function ExpensePage() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </table></ResponsiveTable>
           </div>
         ) : (
           <div className="px-6 py-14 text-center">
@@ -356,16 +199,11 @@ export default function ExpensePage() {
             ) : null}
           </div>
         )}
+      <Pagination pagination={listing.pagination} onPageChange={listing.setPage} loading={listing.loading} />
       </section>
 
       {expenseModalOpen ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
-          <div
-            className="absolute inset-0"
-            role="presentation"
-            aria-hidden
-            onClick={() => setExpenseModalOpen(false)}
-          />
+        <ModalFrame label="Add expense" onClose={() => setExpenseModalOpen(false)}>
           <form
             className="relative flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
             onSubmit={handleSubmit}
@@ -549,7 +387,7 @@ export default function ExpensePage() {
               </button>
             </div>
           </form>
-        </div>
+        </ModalFrame>
       ) : null}
     </div>
   );

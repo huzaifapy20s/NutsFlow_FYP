@@ -1,8 +1,13 @@
 from datetime import date
+from decimal import Decimal
+from app.services.uom_service import money
 
-from sqlalchemy import extract, func
+from sqlalchemy import extract, func, cast
+from app.models.base import MONEY_PRECISION
 
-from app.models import Expense, Item, Purchase, Sale, SaleItem, db
+from app.models import Expense, Item, ParentProduct, Purchase, Sale, SaleItem, db
+from app.services.catalog_service import metadata
+from app.services.product_report_service import ProductReportService, matches
 
 
 class ReportService:
@@ -34,10 +39,7 @@ class ReportService:
             Purchase.purchase_status == "completed"
         ).scalar()
 
-        low_stock_count = db.session.query(func.count(Item.id)).filter(
-            Item.is_active.is_(True),
-            Item.stock_quantity <= Item.low_stock_threshold,
-        ).scalar()
+        low_stock_count = len(ReportService.get_low_stock_items())
 
         return {
             "today_sales": str(today_sales),
@@ -46,6 +48,8 @@ class ReportService:
             "total_receivables": str(total_receivables),
             "total_payables": str(total_payables),
             "low_stock_count": low_stock_count,
+            "parent_product_count": ParentProduct.query.count(),
+            "variant_count": Item.query.count(),
         }
 
     @staticmethod
@@ -57,6 +61,7 @@ class ReportService:
 
         return [
             {
+                **metadata(item),
                 "id": item.id,
                 "item_name": item.item_name,
                 "sku": item.sku,
@@ -65,13 +70,15 @@ class ReportService:
                 "unit": item.unit,
             }
             for item in items
+            if item.is_sellable
         ]
 
     @staticmethod
-    def get_stock_report() -> list[dict]:
-        items = Item.query.order_by(Item.item_name.asc()).all()
+    def get_stock_report(filters=None) -> list[dict]:
+        items = [item for item in Item.query.order_by(Item.item_name.asc()).all() if matches(item, filters or {})]
         return [
             {
+                **metadata(item),
                 "id": item.id,
                 "item_name": item.item_name,
                 "sku": item.sku,
@@ -80,6 +87,8 @@ class ReportService:
                 "stock_quantity": str(item.stock_quantity),
                 "average_cost": str(item.average_cost),
                 "sale_price": str(item.sale_price),
+                "sale_pricing_unit": item.sale_pricing_unit,
+                "inventory_value": str(money(item.stock_quantity * item.average_cost)),
                 "low_stock_threshold": str(item.low_stock_threshold),
                 "is_low_stock": item.is_low_stock,
             }
@@ -87,19 +96,24 @@ class ReportService:
         ]
 
     @staticmethod
-    def get_best_selling_products(limit: int = 10) -> list[dict]:
+    def get_best_selling_products(limit: int = 10, filters=None) -> list[dict]:
+        if filters and any(filters.get(key) for key in ("group_by", "category_id", "parent_product_id", "variety_id", "grade_id", "item_id", "date_from", "date_to")):
+            rows = [row for row in ProductReportService.report(filters) if Decimal(row["sales_quantity"]) > 0]
+            rows.sort(key=lambda row: Decimal(row["sales_amount"]), reverse=True)
+            return [{**row, "item_name": row["name"], "item_id": row["id"], "total_quantity_sold": row["sales_quantity"], "total_sales_amount": row["sales_amount"]} for row in rows[:limit]]
         rows = (
             db.session.query(
                 SaleItem.item_id,
                 Item.item_name,
+                SaleItem.base_unit.label("unit"),
                 func.sum(SaleItem.quantity).label("total_quantity_sold"),
                 func.sum(SaleItem.line_total).label("total_sales_amount"),
             )
             .join(Item, Item.id == SaleItem.item_id)
             .join(Sale, Sale.id == SaleItem.sale_id)
             .filter(Sale.sale_status == "completed")
-            .group_by(SaleItem.item_id, Item.item_name)
-            .order_by(func.sum(SaleItem.quantity).desc())
+            .group_by(SaleItem.item_id, Item.item_name, SaleItem.base_unit)
+            .order_by(func.sum(SaleItem.line_total).desc())
             .limit(limit)
             .all()
         )
@@ -108,6 +122,7 @@ class ReportService:
             {
                 "item_id": row.item_id,
                 "item_name": row.item_name,
+                "unit": row.unit,
                 "total_quantity_sold": str(row.total_quantity_sold),
                 "total_sales_amount": str(row.total_sales_amount),
             }
@@ -115,7 +130,9 @@ class ReportService:
         ]
 
     @staticmethod
-    def get_sales_period_summary(period: str) -> list[dict]:
+    def get_sales_period_summary(period: str, filters=None) -> list[dict]:
+        if filters and any(filters.get(name) for name in ("category_id", "parent_product_id", "variety_id", "grade_id", "item_id", "date_from", "date_to")):
+            return ProductReportService.period_sales(period, filters)
         if period == "daily":
             rows = (
                 db.session.query(
@@ -183,7 +200,7 @@ class ReportService:
 
         total_cogs = (
             db.session.query(
-                func.coalesce(func.sum(SaleItem.quantity * SaleItem.unit_cost_snapshot), 0)
+                cast(func.coalesce(func.sum(func.round(SaleItem.quantity * SaleItem.unit_cost_snapshot, 2)), 0), MONEY_PRECISION)
             )
             .join(Sale, Sale.id == SaleItem.sale_id)
             .filter(Sale.sale_status == "completed")

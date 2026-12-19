@@ -25,7 +25,7 @@ const getApiErrorMessage = (error, fallback) => {
 
 export const fetchChartOfAccounts = createAsyncThunk("accounts/fetchChartOfAccounts", async (_, { rejectWithValue }) => {
   try {
-    const response = await axiosClient.get("/api/accounts/chart-of-accounts");
+    const response = await axiosClient.get("/api/accounts/chart-of-accounts", { params: { lookup: true } });
     return readAccountList(response);
   } catch (error) {
     return rejectWithValue(getApiErrorMessage(error, "Failed to fetch chart of accounts."));
@@ -34,7 +34,7 @@ export const fetchChartOfAccounts = createAsyncThunk("accounts/fetchChartOfAccou
 
 export const fetchFinancialAccounts = createAsyncThunk("accounts/fetchFinancialAccounts", async (_, { rejectWithValue }) => {
   try {
-    const response = await axiosClient.get("/api/accounts/financial-accounts");
+    const response = await axiosClient.get("/api/accounts/financial-accounts", { params: { lookup: true } });
     return readAccountList(response);
   } catch (error) {
     return rejectWithValue(getApiErrorMessage(error, "Failed to fetch financial accounts."));
@@ -43,7 +43,7 @@ export const fetchFinancialAccounts = createAsyncThunk("accounts/fetchFinancialA
 
 export const fetchCustomerAccounts = createAsyncThunk("accounts/fetchCustomerAccounts", async (_, { rejectWithValue }) => {
   try {
-    const response = await axiosClient.get("/api/customers");
+    const response = await axiosClient.get("/api/customers", { params: { lookup: true } });
     return readAccountList(response).map((customer) => ({
       id: customer.id,
       account_name: customer.full_name,
@@ -59,7 +59,7 @@ export const fetchCustomerAccounts = createAsyncThunk("accounts/fetchCustomerAcc
 
 export const fetchSupplierAccounts = createAsyncThunk("accounts/fetchSupplierAccounts", async (_, { rejectWithValue }) => {
   try {
-    const response = await axiosClient.get("/api/suppliers");
+    const response = await axiosClient.get("/api/suppliers", { params: { lookup: true } });
     return readAccountList(response).map((supplier) => ({
       id: supplier.id,
       account_name: supplier.supplier_name,

@@ -4,19 +4,26 @@ from typing import TYPE_CHECKING
 
 from decimal import Decimal
 
-from sqlalchemy import CheckConstraint, ForeignKey
+from sqlalchemy import CheckConstraint, ForeignKey, String, Numeric
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.models.base import MONEY_PRECISION, QUANTITY_PRECISION, db
+from app.models.product_snapshot import ProductSnapshotMixin
+from app.models.base import MONEY_PRECISION, QUANTITY_PRECISION, COST_PRECISION, RATE_PRECISION, db
 
 if TYPE_CHECKING:
     from app.models.item import Item
     from app.models.purchase import Purchase
 
 
-class PurchaseItem(db.Model):
+class PurchaseItem(ProductSnapshotMixin, db.Model):
     __tablename__ = "purchase_items"
     __table_args__ = (
+        CheckConstraint("entered_quantity > 0", name="ck_purchase_items_entered_positive"),
+        CheckConstraint("quantity = actual_measured_quantity * conversion_factor", name="ck_purchase_items_normalized_quantity"),
+        CheckConstraint("(base_unit = 'g' AND ((selected_unit = 'kg' AND conversion_factor = 1000) OR (selected_unit = 'g' AND conversion_factor = 1) OR (selected_unit = 'mg' AND conversion_factor = 0.001))) OR (base_unit <> 'g' AND selected_unit = base_unit AND conversion_factor = 1)", name="ck_purchase_items_unit_factor"),
+        CheckConstraint("(base_unit = 'g' AND pricing_unit IN ('kg', 'g', 'mg')) OR (base_unit <> 'g' AND pricing_unit = base_unit)", name="ck_purchase_items_pricing_unit"),
+        CheckConstraint("conversion_factor > 0", name="ck_purchase_items_conversion_positive"),
+        CheckConstraint("actual_measured_quantity > 0", name="ck_purchase_items_actual_positive"),
         CheckConstraint("quantity > 0", name="ck_purchase_items_quantity_positive"),
         CheckConstraint("unit_cost >= 0", name="ck_purchase_items_unit_cost_non_negative"),
         CheckConstraint("line_total >= 0", name="ck_purchase_items_line_total_non_negative"),
@@ -31,8 +38,15 @@ class PurchaseItem(db.Model):
         ForeignKey("items.id", ondelete="RESTRICT"),
         nullable=False,
     )
+    purchase_rate: Mapped[Decimal] = mapped_column(RATE_PRECISION, nullable=False)
+    entered_quantity: Mapped[Decimal] = mapped_column(Numeric(24, 9), nullable=False)
+    actual_measured_quantity: Mapped[Decimal] = mapped_column(Numeric(24, 9), nullable=False)
+    selected_unit: Mapped[str] = mapped_column(String(30), nullable=False)
+    base_unit: Mapped[str] = mapped_column(String(30), nullable=False)
+    conversion_factor: Mapped[Decimal] = mapped_column(QUANTITY_PRECISION, nullable=False)
+    pricing_unit: Mapped[str] = mapped_column(String(30), nullable=False)
     quantity: Mapped[Decimal] = mapped_column(QUANTITY_PRECISION, nullable=False)
-    unit_cost: Mapped[Decimal] = mapped_column(MONEY_PRECISION, nullable=False)
+    unit_cost: Mapped[Decimal] = mapped_column(COST_PRECISION, nullable=False)
     line_total: Mapped[Decimal] = mapped_column(MONEY_PRECISION, nullable=False)
 
     purchase: Mapped["Purchase"] = relationship(back_populates="purchase_items")

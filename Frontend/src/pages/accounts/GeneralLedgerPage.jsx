@@ -1,13 +1,17 @@
-import { createElement, useEffect, useMemo, useState } from "react";
+import ModalFrame from "../../components/common/ModalFrame";
+import useServerList from "../../hooks/useServerList";
+import SearchToolbar from "../../components/common/SearchToolbar";
+import Pagination from "../../components/common/Pagination";
+import ListFeedback from "../../components/common/ListFeedback";
+import ResponsiveTable from "../../components/common/ResponsiveTable";
+import CompactPageHeader from "../../components/common/CompactPageHeader";
+import CompactStatsCard from "../../components/common/CompactStatsCard";
+import { useEffect, useMemo, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import {
-  clearGeneralLedger,
   clearJournalEntryStatus,
   createGeneralJournalEntry,
-  fetchCustomerLedger,
-  fetchGeneralLedger,
-  fetchSupplierLedger,
 } from "../../features/accounts/accountsSlice";
 import { formatCurrency, formatDate } from "../../utils/formatters";
 import {
@@ -68,34 +72,7 @@ const getReferenceBadgeClass = (referenceType = "") => {
   return "border-slate-200 bg-slate-50 text-slate-600";
 };
 
-function LedgerMetric({ title, value, helper, icon: Icon, accent = false }) {
-  return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-md">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">
-            {title}
-          </p>
-          <p className="mt-3 text-2xl font-bold tracking-tight text-slate-950">
-            {value}
-          </p>
-          {helper ? (
-            <p className="mt-2 text-sm leading-5 text-slate-500">{helper}</p>
-          ) : null}
-        </div>
-        <div
-          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border ${
-            accent
-              ? "border-[#ffcf83] bg-[#ffcf83]/30 text-slate-950"
-              : "border-slate-200 bg-slate-50 text-slate-700"
-          }`}
-        >
-          {Icon ? createElement(Icon, { size: 20, strokeWidth: 2 }) : null}
-        </div>
-      </div>
-    </div>
-  );
-}
+const LedgerMetric = CompactStatsCard;
 
 function AccountInfoCard({ account }) {
   if (!account) return null;
@@ -178,7 +155,7 @@ function GeneralJournalEntryModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 px-4 py-6 backdrop-blur-sm">
+    <ModalFrame label="General journal entry" onClose={onClose}>
       <div className="w-full max-w-2xl overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl">
         <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-6 py-5">
           <div>
@@ -307,7 +284,7 @@ function GeneralJournalEntryModal({
           </div>
         </form>
       </div>
-    </div>
+    </ModalFrame>
   );
 }
 
@@ -325,9 +302,6 @@ export default function GeneralLedgerPage() {
   });
 
   const {
-    generalLedger,
-    ledgerLoading,
-    ledgerError,
     journalEntrySaving,
     journalEntryError,
   } = useSelector((state) => state.accounts);
@@ -361,119 +335,24 @@ export default function GeneralLedgerPage() {
     dispatch(clearJournalEntryStatus());
   }, [dispatch, accountId, defaultJournalSide]);
 
-  const reloadLedger = () => {
-    if (!accountId) return;
+  const listing = useServerList(`/api/accounts/${ledgerType === "customer" ? "customer-ledger" : ledgerType === "supplier" ? "supplier-ledger" : "general-ledger"}/${accountId}`, { search: transactionSearchTerm });
+  const generalLedger = listing.data;
 
-    if (ledgerType === "customer") {
-      dispatch(fetchCustomerLedger(accountId));
-    } else if (ledgerType === "supplier") {
-      dispatch(fetchSupplierLedger(accountId));
-    } else {
-      dispatch(fetchGeneralLedger(accountId));
-    }
-  };
 
-  useEffect(() => {
-    if (!accountId) return;
-
-    if (ledgerType === "customer") {
-      dispatch(fetchCustomerLedger(accountId));
-    } else if (ledgerType === "supplier") {
-      dispatch(fetchSupplierLedger(accountId));
-    } else {
-      dispatch(fetchGeneralLedger(accountId));
-    }
-
-    return () => {
-      dispatch(clearGeneralLedger());
-    };
-  }, [dispatch, accountId, ledgerType]);
-
+  const reloadLedger = listing.reload;
   const account = generalLedger?.account || null;
-  const entries = useMemo(
-    () => (Array.isArray(generalLedger?.ledger_entries) ? generalLedger.ledger_entries : []),
-    [generalLedger],
-  );
-
-  const totalDebit = useMemo(
-    () => entries.reduce((sum, entry) => sum + toNumber(entry.debit), 0),
-    [entries],
-  );
-  const totalCredit = useMemo(
-    () => entries.reduce((sum, entry) => sum + toNumber(entry.credit), 0),
-    [entries],
-  );
+  const entries = generalLedger?.ledger_entries || [];
+  const filteredEntries = entries;
+  const totalDebit = generalLedger?.total_debit || "0";
+  const totalCredit = generalLedger?.total_credit || "0";
+  const closingBalance = generalLedger?.closing_balance || "0";
+  const filteredDebit = generalLedger?.filtered_debit || "0";
+  const filteredCredit = generalLedger?.filtered_credit || "0";
+  const filteredClosingBalance = generalLedger?.filtered_closing_balance || "0";
   const normalizedTransactionSearch = transactionSearchTerm.trim().toLowerCase();
-  const filteredEntries = useMemo(() => {
-    if (!normalizedTransactionSearch) return entries;
-
-    return entries.filter((entry) => {
-      const isOpening = String(entry.date).toLowerCase() === "opening";
-      const formattedDate = isOpening ? "Opening" : formatDate(entry.date);
-      const searchableText = [
-        entry.id,
-        entry.date,
-        formattedDate,
-        entry.description,
-        entry.reference_type,
-        entry.reference_id,
-        entry.debit,
-        entry.credit,
-        entry.balance,
-      ]
-        .filter((value) => value !== null && value !== undefined)
-        .join(" ")
-        .toLowerCase();
-
-      return searchableText.includes(normalizedTransactionSearch);
-    });
-  }, [entries, normalizedTransactionSearch]);
-  const filteredDebit = useMemo(
-    () => filteredEntries.reduce((sum, entry) => sum + toNumber(entry.debit), 0),
-    [filteredEntries],
-  );
-  const filteredCredit = useMemo(
-    () => filteredEntries.reduce((sum, entry) => sum + toNumber(entry.credit), 0),
-    [filteredEntries],
-  );
-  const filteredClosingBalance = useMemo(() => {
-    if (!filteredEntries.length) return 0;
-    return toNumber(filteredEntries[filteredEntries.length - 1]?.balance);
-  }, [filteredEntries]);
-  const closingBalance = useMemo(() => {
-    if (!entries.length) return 0;
-    return toNumber(entries[entries.length - 1]?.balance);
-  }, [entries]);
 
   const pageTitle = getTypeLabel(account?.entity_type || ledgerType);
   const balanceLabel = getBalanceLabel(account?.entity_type || ledgerType);
-
-  const subtitle = useMemo(() => {
-    if (!account) {
-      if (ledgerType === "customer") {
-        return "Customer sales and payment history ledger.";
-      }
-      if (ledgerType === "supplier") {
-        return "Supplier purchases and payment history ledger.";
-      }
-      return "Account transaction history with running balances.";
-    }
-
-    if (account.entity_type === "customer") {
-      return "Shows invoices, received payments, and outstanding receivable balance for this customer.";
-    }
-
-    if (account.entity_type === "supplier") {
-      return "Shows purchases, supplier payments, and outstanding payable balance for this supplier.";
-    }
-
-    return "Chart of account transaction history with debit, credit, and running balance.";
-  }, [account, ledgerType]);
-
-  const showRoutingHint =
-    !location.state?.entityType &&
-    !searchParams.get("type") &&
-    !searchParams.get("entityType");
 
   const openJournalModal = () => {
     dispatch(clearJournalEntryStatus());
@@ -510,65 +389,10 @@ export default function GeneralLedgerPage() {
 
   return (
     <div className="space-y-6">
-      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <div
-          className="h-1.5 w-full"
-          style={{ backgroundColor: accentColor }}
-        />
-        <div className="flex flex-col gap-5 p-6 lg:flex-row lg:items-start lg:justify-between">
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
-            <button
-              onClick={() => navigate(-1)}
-              className="inline-flex w-fit items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm transition hover:border-slate-900 hover:bg-slate-900 hover:text-white focus:outline-none focus:ring-2 focus:ring-[#ffcf83]/70"
-            >
-              <ArrowLeft size={16} />
-              Back
-            </button>
+      <CompactPageHeader title={pageTitle} subtitle={account ? `${account.account_code || ""} / ${account.account_name}` : "Account transactions"}><button type="button" className="secondary-btn" onClick={() => navigate(-1)}><ArrowLeft size={14} />Back</button></CompactPageHeader>
 
-            <div>
-              <div className="mb-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">
-                <span
-                  className="h-2 w-2 rounded-full"
-                  style={{ backgroundColor: accentColor }}
-                />
-                Accounts Ledger
-              </div>
-              <h1 className="text-3xl font-bold tracking-tight text-slate-950">
-                {pageTitle}
-              </h1>
-              <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-500">
-                {subtitle}
-              </p>
-            </div>
-          </div>
-
-          <AccountInfoCard account={account} />
-        </div>
-      </section>
-
-      {showRoutingHint && ledgerType === "chart" ? (
-        <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-          For customer or supplier ledger, route should include entity type, for
-          example:
-          <span className="ml-1 font-semibold">?type=customer</span> or
-          <span className="ml-1 font-semibold">?type=supplier</span>.
-        </div>
-      ) : null}
-
-      {ledgerError ? (
-        <p className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
-          {ledgerError}
-        </p>
-      ) : null}
-      {ledgerLoading ? (
-        <p className="rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600 shadow-sm">
-          Loading ledger...
-        </p>
-      ) : null}
-
-      {!ledgerLoading && !ledgerError && (
-        <>
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <>
+          <div className="stats-grid">
             <LedgerMetric
               title="Total Debit"
               value={formatCurrency(totalDebit)}
@@ -586,7 +410,7 @@ export default function GeneralLedgerPage() {
 
             <LedgerMetric
               title="Transactions"
-              value={entries.length}
+              value={generalLedger?.records || 0}
               helper="Ledger entries count"
               icon={BadgeDollarSign}
             />
@@ -600,63 +424,10 @@ export default function GeneralLedgerPage() {
           </div>
 
           <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
-            <div className="flex flex-col gap-3 border-b border-slate-200 px-6 py-5 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <h2 className="text-lg font-bold text-slate-950">
-                  Ledger Transactions
-                </h2>
-                <p className="mt-1 text-sm text-slate-500">
-                  Debit, credit and running balance history for this account.
-                </p>
-              </div>
-              <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
-                <button
-                  type="button"
-                  onClick={openJournalModal}
-                  disabled={!account}
-                  className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-slate-900 bg-slate-950 px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-200 disabled:text-slate-500"
-                >
-                  <NotebookPen size={16} />
-                  General Journal Entry
-                </button>
-                <div className="relative w-full sm:w-80">
-                  <Search
-                    size={16}
-                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
-                  />
-                  <input
-                    type="search"
-                    value={transactionSearchTerm}
-                    onChange={(event) =>
-                      setTransactionSearchTerm(event.target.value)
-                    }
-                    placeholder="Search date, reference, amount..."
-                    className="no-native-search-clear h-10 rounded-xl border-slate-200 bg-slate-50 pl-9 pr-10 text-sm font-medium"
-                  />
-                  {transactionSearchTerm ? (
-                    <button
-                      type="button"
-                      onClick={() => setTransactionSearchTerm("")}
-                      aria-label="Clear ledger transaction search"
-                      className="absolute right-2 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 hover:bg-white hover:text-slate-700"
-                    >
-                      <X size={14} />
-                    </button>
-                  ) : null}
-                </div>
-                <div className="inline-flex w-fit items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-semibold text-slate-600">
-                  <span
-                    className="h-2 w-2 rounded-full"
-                    style={{ backgroundColor: accentColor }}
-                  />
-                  {filteredEntries.length}
-                  {normalizedTransactionSearch ? ` of ${entries.length}` : ""} entries
-                </div>
-              </div>
-            </div>
-
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[960px] text-left text-sm">
+            <SearchToolbar value={transactionSearchTerm} onChange={setTransactionSearchTerm} placeholder="Search date, reference or amount..." count={listing.pagination?.total_records}><button type="button" className="primary-btn" disabled={!account} onClick={openJournalModal}><NotebookPen size={14} />Journal Entry</button></SearchToolbar>
+            <ListFeedback list={listing} />
+            <div className="">
+              <ResponsiveTable><table className="w-full text-left text-sm">
                 <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-[0.12em] text-slate-500">
                   <tr>
                     <th className="px-5 py-3 font-semibold">#</th>
@@ -716,7 +487,7 @@ export default function GeneralLedgerPage() {
                           className="bg-white transition hover:bg-slate-50/80"
                         >
                           <td className="px-5 py-4 text-slate-400">
-                            {index + 1}
+                            {listing.offset + index + 1}
                           </td>
                           <td className="whitespace-nowrap px-5 py-4 font-medium text-slate-700">
                             {isOpening ? "Opening" : formatDate(entry.date)}
@@ -786,11 +557,11 @@ export default function GeneralLedgerPage() {
                     </tr>
                   </tfoot>
                 )}
-              </table>
+              </table></ResponsiveTable>
             </div>
+          <Pagination pagination={listing.pagination} onPageChange={listing.setPage} loading={listing.loading} label="Ledger" />
           </section>
-        </>
-      )}
+      </>
 
       {journalModalOpen ? (
         <GeneralJournalEntryModal

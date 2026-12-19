@@ -1,5 +1,14 @@
-import { useEffect, useMemo } from "react";
+import useServerList from "../../hooks/useServerList";
+import PagedDataTable from "../../components/common/PagedDataTable";
+import SkuText from "../../components/common/SkuText";
+import { stockDisplay } from "../../utils/uom";
+import ResponsiveTable from "../../components/common/ResponsiveTable";
+import CompactPageHeader from "../../components/common/CompactPageHeader";
+import CompactStatsCard from "../../components/common/CompactStatsCard";
+
+import { useEffect } from "react";
 import { useDispatch, useSelector } from "react-redux";
+import { Link } from "react-router-dom";
 import {
   AlertTriangle,
   Banknote,
@@ -20,57 +29,16 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import {
-  fetchDashboardSummary,
-  fetchLowStockItems,
-} from "../../features/dashboard/dashboardSlice";
-import { fetchPurchases } from "../../features/purchases/purchasesSlice";
-import { fetchSalesReport } from "../../features/reports/reportsSlice";
+import { fetchDashboardSummary } from "../../features/dashboard/dashboardSlice";
+
+
 import { formatCurrency } from "../../utils/formatters";
 
-const accentColor = "#ffcf83";
 
-function MetricCard({
-  title,
-  value,
-  description,
-  icon: Icon,
-  emphasis = false,
-}) {
-  return (
-    <div className="group rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-md">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">
-            {title}
-          </p>
-          <h3 className="mt-3 text-2xl font-bold tracking-tight text-slate-950">
-            {value}
-          </h3>
-          {description ? (
-            <p className="mt-2 text-sm leading-5 text-slate-500">
-              {description}
-            </p>
-          ) : null}
-        </div>
-        <div
-          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border ${
-            emphasis
-              ? "border-[#ffcf83] bg-[#ffcf83]/30 text-slate-950"
-              : "border-slate-200 bg-slate-50 text-slate-700"
-          }`}
-        >
-          <Icon size={20} strokeWidth={2} />
-        </div>
-      </div>
-    </div>
-  );
-}
 
-function parseAmount(value) {
-  const amount = Number(String(value ?? 0).replace(/,/g, ""));
-  return Number.isFinite(amount) ? amount : 0;
-}
+const MetricCard = CompactStatsCard;
+
+
 
 function shortLabel(value) {
   if (!value) return "—";
@@ -98,45 +66,6 @@ function compactNumber(value) {
   return String(Math.round(number));
 }
 
-function buildSalesPurchasesTrendData(salesReport, purchases) {
-  const grouped = {};
-
-  if (Array.isArray(salesReport)) {
-    salesReport.forEach((row) => {
-      const period = String(row.period || row.date || "").slice(0, 10);
-      if (!period) return;
-      if (!grouped[period]) {
-        grouped[period] = { period, sales: 0, purchases: 0 };
-      }
-      grouped[period].sales += parseAmount(
-        row.total_sales ?? row.sales ?? row.amount ?? row.total ?? 0,
-      );
-    });
-  }
-
-  if (Array.isArray(purchases)) {
-    purchases.forEach((purchase) => {
-      const period = String(
-        purchase.purchase_date || purchase.date || purchase.created_at || "",
-      ).slice(0, 10);
-      if (!period) return;
-      if (!grouped[period]) {
-        grouped[period] = { period, sales: 0, purchases: 0 };
-      }
-      grouped[period].purchases += parseAmount(
-        purchase.total_amount ?? purchase.grand_total ?? purchase.total ?? 0,
-      );
-    });
-  }
-
-  return Object.values(grouped)
-    .sort((a, b) => String(a.period).localeCompare(String(b.period)))
-    .slice(-12)
-    .map((row) => ({
-      ...row,
-      label: shortLabel(row.period),
-    }));
-}
 
 function TrendTooltip({ active, payload, label }) {
   if (!active || !payload?.length) return null;
@@ -186,241 +115,18 @@ function EmptyChartState() {
 }
 
 function SalesPurchasesTrendCard({ data, totalSales, totalPurchases }) {
-  const highestPoint = data.reduce(
-    (max, row) =>
-      Math.max(max, Number(row.sales || 0), Number(row.purchases || 0)),
-    0,
-  );
-
-  return (
-    <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
-      <div className="relative overflow-hidden border-b border-slate-200 bg-gradient-to-br from-white via-[#fff8ec] to-white px-6 py-5">
-        <div
-          className="absolute inset-x-0 top-0 h-1.5"
-          style={{ backgroundColor: accentColor }}
-        />
-        <div className="absolute -right-20 -top-20 h-52 w-52 rounded-full bg-[#ffcf83]/35 blur-3xl" />
-        <div className="absolute bottom-0 left-1/3 h-24 w-24 rounded-full bg-sky-100/70 blur-2xl" />
-
-        <div className="relative flex flex-col gap-5 xl:flex-row xl:items-center xl:justify-between">
-          <div>
-            <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-[#ffcf83] bg-[#ffcf83]/25 px-3 py-1.5 text-xs font-bold uppercase tracking-[0.14em] text-slate-700">
-              <span className="h-2 w-2 rounded-full bg-[#f0a53c]" />
-              Sales vs Purchases
-            </div>
-            <h2 className="text-2xl font-bold tracking-tight text-slate-950">
-              Sales vs Purchases Trend
-            </h2>
-            <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">
-              Smooth comparative line graph for sales and purchase movement in
-              one easy dashboard view.
-            </p>
-          </div>
-
-          <div className="grid gap-3 sm:grid-cols-3 xl:min-w-[520px]">
-            <div className="rounded-2xl border border-slate-200 bg-white/90 px-4 py-3 shadow-sm backdrop-blur">
-              <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-slate-500">
-                Sales
-              </p>
-              <p className="mt-1 text-lg font-extrabold text-slate-950">
-                {formatCurrency(totalSales)}
-              </p>
-            </div>
-            <div className="rounded-2xl border border-slate-200 bg-white/90 px-4 py-3 shadow-sm backdrop-blur">
-              <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-slate-500">
-                Purchases
-              </p>
-              <p className="mt-1 text-lg font-extrabold text-slate-950">
-                {formatCurrency(totalPurchases)}
-              </p>
-            </div>
-            <div className="rounded-2xl border border-slate-200 bg-slate-950 px-4 py-3 text-white shadow-sm">
-              <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-slate-400">
-                Highest Point
-              </p>
-              <p className="mt-1 text-lg font-extrabold text-white">
-                {formatCurrency(highestPoint)}
-              </p>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div className="p-5">
-        {data.length ? (
-          <div className="relative overflow-hidden rounded-3xl border border-slate-200 bg-slate-950 p-4 shadow-inner">
-            <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_left,_rgba(255,207,131,0.22),_transparent_28%),radial-gradient(circle_at_bottom_right,_rgba(56,189,248,0.18),_transparent_30%)]" />
-            <div className="absolute inset-x-8 top-8 h-px bg-white/10" />
-            <div className="relative mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <h3 className="text-base font-bold text-white">
-                  Performance movement
-                </h3>
-                <p className="mt-1 text-sm text-slate-400">
-                  Recent sales and purchase values on one smooth trend line.
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-3 text-xs font-semibold text-slate-300">
-                <span className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1.5">
-                  <span className="h-2 w-2 rounded-full bg-[#ffcf83]" />
-                  Sales
-                </span>
-                <span className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1.5">
-                  <span className="h-2 w-2 rounded-full bg-sky-400" />
-                  Purchases
-                </span>
-              </div>
-            </div>
-
-            <div className="relative h-[430px]">
-              <ResponsiveContainer width="100%" height="100%">
-                <ComposedChart
-                  data={data}
-                  margin={{ top: 18, right: 26, left: 10, bottom: 12 }}
-                >
-                  <defs>
-                    <linearGradient
-                      id="salesAreaFill"
-                      x1="0"
-                      y1="0"
-                      x2="0"
-                      y2="1"
-                    >
-                      <stop
-                        offset="0%"
-                        stopColor="#ffcf83"
-                        stopOpacity={0.36}
-                      />
-                      <stop
-                        offset="70%"
-                        stopColor="#ffcf83"
-                        stopOpacity={0.08}
-                      />
-                      <stop offset="100%" stopColor="#ffcf83" stopOpacity={0} />
-                    </linearGradient>
-                    <linearGradient
-                      id="salesStroke"
-                      x1="0"
-                      y1="0"
-                      x2="1"
-                      y2="0"
-                    >
-                      <stop offset="0%" stopColor="#f0a53c" />
-                      <stop offset="100%" stopColor="#ffcf83" />
-                    </linearGradient>
-                    <linearGradient
-                      id="purchaseStroke"
-                      x1="0"
-                      y1="0"
-                      x2="1"
-                      y2="0"
-                    >
-                      <stop offset="0%" stopColor="#38bdf8" />
-                      <stop offset="100%" stopColor="#bae6fd" />
-                    </linearGradient>
-                  </defs>
-
-                  <CartesianGrid
-                    strokeDasharray="4 8"
-                    vertical={false}
-                    stroke="rgba(255,255,255,0.12)"
-                  />
-                  <XAxis
-                    dataKey="label"
-                    tickLine={false}
-                    axisLine={false}
-                    tick={{ fill: "#cbd5e1", fontSize: 12, fontWeight: 700 }}
-                    dy={12}
-                  />
-                  <YAxis
-                    width={58}
-                    tickLine={false}
-                    axisLine={false}
-                    tick={{ fill: "#94a3b8", fontSize: 12 }}
-                    tickFormatter={compactNumber}
-                  />
-                  <Tooltip content={<TrendTooltip />} />
-                  <Legend
-                    verticalAlign="top"
-                    align="right"
-                    iconType="circle"
-                    wrapperStyle={{
-                      color: "#cbd5e1",
-                      fontSize: 12,
-                      paddingBottom: 8,
-                    }}
-                  />
-
-                  <Area
-                    type="monotone"
-                    dataKey="sales"
-                    name="Sales"
-                    stroke="url(#salesStroke)"
-                    strokeWidth={4}
-                    fill="url(#salesAreaFill)"
-                    dot={{
-                      r: 3.5,
-                      fill: "#0f172a",
-                      stroke: "#ffcf83",
-                      strokeWidth: 2.5,
-                    }}
-                    activeDot={{
-                      r: 7,
-                      fill: "#ffcf83",
-                      stroke: "#ffffff",
-                      strokeWidth: 3,
-                    }}
-                  />
-                  <Line
-                    type="monotone"
-                    dataKey="purchases"
-                    name="Purchases"
-                    stroke="url(#purchaseStroke)"
-                    strokeWidth={3}
-                    dot={{
-                      r: 3.2,
-                      fill: "#0f172a",
-                      stroke: "#38bdf8",
-                      strokeWidth: 2.3,
-                    }}
-                    activeDot={{
-                      r: 6,
-                      fill: "#38bdf8",
-                      stroke: "#ffffff",
-                      strokeWidth: 3,
-                    }}
-                  />
-                </ComposedChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-        ) : (
-          <EmptyChartState />
-        )}
-      </div>
-    </section>
-  );
+  return <section className="panel"><div className="panel-heading"><h2>Sales vs purchases</h2><div className="inline-summary"><span>Sales <strong>{formatCurrency(totalSales)}</strong></span><span>Purchases <strong>{formatCurrency(totalPurchases)}</strong></span></div></div>
+    <div className="chart-area p-3">{data.length ? <ResponsiveContainer width="100%" height="100%" minWidth={0}><ComposedChart data={data} margin={{ top: 8, right: 10, bottom: 0, left: 0 }}><CartesianGrid stroke="#edf0f4" vertical={false} /><XAxis dataKey="label" tick={{ fontSize: 10 }} axisLine={false} tickLine={false} minTickGap={18} /><YAxis width={60} tickFormatter={compactNumber} tick={{ fontSize: 10 }} axisLine={false} tickLine={false} /><Tooltip content={<TrendTooltip />} /><Legend iconSize={8} wrapperStyle={{ fontSize: 11 }} /><Area name="Sales" type="monotone" dataKey="sales" fill="#ffcf8355" stroke="#c48a30" strokeWidth={2} /><Line name="Purchases" type="monotone" dataKey="purchases" stroke="#6483aa" strokeWidth={2} dot={false} /></ComposedChart></ResponsiveContainer> : <div className="empty-state">No completed transactions to chart.</div>}</div>
+  </section>;
 }
 
 export default function DashboardPage() {
   const dispatch = useDispatch();
-  const { summary, lowStockItems } = useSelector((state) => state.dashboard);
-  const { salesReport } = useSelector((state) => state.reports);
-  const { list: purchases } = useSelector((state) => state.purchases);
-  const safeLowStockItems = Array.isArray(lowStockItems) ? lowStockItems : [];
-
-  useEffect(() => {
-    dispatch(fetchDashboardSummary());
-    dispatch(fetchLowStockItems());
-    dispatch(fetchSalesReport());
-    dispatch(fetchPurchases());
-  }, [dispatch]);
-
-  const trendChartData = useMemo(
-    () => buildSalesPurchasesTrendData(salesReport, purchases),
-    [salesReport, purchases],
-  );
+  const { summary } = useSelector(state => state.dashboard);
+  const lowStock = useServerList("/api/dashboard/low-stock");
+  const trend = useServerList("/api/dashboard/trend");
+  useEffect(() => { dispatch(fetchDashboardSummary()); }, [dispatch]);
+  const trendChartData = trend.rows.map(row => ({ ...row, label: shortLabel(row.period), sales: Number(row.sales || 0), purchases: Number(row.purchases || 0) }));
 
   const totalTrendSales = trendChartData.reduce(
     (sum, row) => sum + Number(row.sales || 0),
@@ -464,9 +170,9 @@ export default function DashboardPage() {
       icon: ReceiptText,
     },
     {
-      title: "Low Stock Items",
+      title: "Low Stock Variants",
       value: summary?.low_stock_count || 0,
-      description: "Items below threshold",
+      description: "Sellable variants below threshold",
       icon: PackageSearch,
       emphasis: true,
     },
@@ -474,55 +180,18 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-6">
-      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <div
-          className="h-1.5 w-full"
-          style={{ backgroundColor: accentColor }}
-        />
-        <div className="flex flex-col gap-5 p-6 lg:flex-row lg:items-center lg:justify-between">
-          <div>
-            <div className="mb-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">
-              <span
-                className="h-2 w-2 rounded-full"
-                style={{ backgroundColor: accentColor }}
-              />
-              Management Dashboard
-            </div>
-            <h1 className="text-3xl font-bold tracking-tight text-slate-950">
-              Business overview
-            </h1>
-            <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">
-              Sales, receivables, payables, and stock alerts presented in a
-              clean operational view.
-            </p>
-          </div>
+      <CompactPageHeader title="Business overview" subtitle="Sales, balances and stock alerts" />
 
-          <div className="grid gap-3 sm:grid-cols-2 lg:min-w-[420px]">
-            <div className="rounded-2xl border border-slate-200 bg-slate-950 p-4 text-white">
-              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-400">
-                Today
-              </p>
-              <p className="mt-2 text-2xl font-bold">
-                {formatCurrency(summary?.today_sales)}
-              </p>
-            </div>
-            <div className="rounded-2xl border border-slate-200 bg-[#ffcf83]/35 p-4 text-slate-950">
-              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-600">
-                Stock Alerts
-              </p>
-              <p className="mt-2 text-2xl font-bold">
-                {summary?.low_stock_count || 0}
-              </p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+      <section className="stats-grid">
         {metrics.map((metric) => (
           <MetricCard key={metric.title} {...metric} />
         ))}
       </section>
+
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-4 text-sm text-slate-600">
+        <p><strong className="text-slate-950">{summary?.parent_product_count || 0}</strong> parent products · <strong className="text-slate-950">{summary?.variant_count || 0}</strong> inventory variants</p>
+        <Link to="/reports/products" className="font-semibold text-amber-800 hover:underline">View product sales and gross profit</Link>
+      </div>
 
       <SalesPurchasesTrendCard
         data={trendChartData}
@@ -530,104 +199,13 @@ export default function DashboardPage() {
         totalPurchases={totalTrendPurchases}
       />
 
-      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <div className="flex flex-col gap-3 border-b border-slate-200 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h2 className="text-lg font-semibold text-slate-950">
-              Low Stock Alerts
-            </h2>
-            <p className="mt-1 text-sm text-slate-500">
-              Inventory items that need purchasing attention.
-            </p>
-          </div>
-          <span className="inline-flex w-fit items-center gap-2 rounded-full border border-[#ffcf83] bg-[#ffcf83]/25 px-3 py-1.5 text-sm font-semibold text-slate-800">
-            <AlertTriangle size={16} />
-            {safeLowStockItems.length} alerts
-          </span>
-        </div>
-
-        {safeLowStockItems.length ? (
-          <div className="overflow-x-auto">
-            <table className="min-w-full text-left text-sm">
-              <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-[0.12em] text-slate-500">
-                <tr>
-                  <th className="px-5 py-3 font-semibold">Item</th>
-                  <th className="px-5 py-3 font-semibold">SKU</th>
-                  <th className="px-5 py-3 font-semibold">Available</th>
-                  <th className="px-5 py-3 font-semibold">Threshold</th>
-                  <th className="px-5 py-3 font-semibold">Unit</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {safeLowStockItems.map((item, index) => {
-                  const available = Number(item.stock_quantity || 0);
-                  const threshold = Number(item.low_stock_threshold || 0);
-                  const percent =
-                    threshold > 0
-                      ? Math.min((available / threshold) * 100, 100)
-                      : 0;
-
-                  return (
-                    <tr key={item.id || index} className="hover:bg-slate-50">
-                      <td className="px-5 py-4">
-                        <div className="flex items-center gap-3">
-                          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 text-sm font-semibold text-slate-700">
-                            {(item.item_name || "?").charAt(0).toUpperCase()}
-                          </div>
-                          <div>
-                            <p className="font-semibold text-slate-950">
-                              {item.item_name}
-                            </p>
-                            <p className="text-xs text-slate-500">
-                              Restock recommended
-                            </p>
-                          </div>
-                        </div>
-                      </td>
-                      <td className="px-5 py-4 font-medium text-slate-600">
-                        {item.sku}
-                      </td>
-                      <td className="px-5 py-4">
-                        <div className="min-w-32">
-                          <div className="mb-2 flex items-center justify-between gap-3">
-                            <span className="font-semibold text-slate-950">
-                              {item.stock_quantity}
-                            </span>
-                            <span className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-800">
-                              Low
-                            </span>
-                          </div>
-                          <div className="h-1.5 rounded-full bg-slate-100">
-                            <div
-                              className="h-1.5 rounded-full bg-[#ffcf83]"
-                              style={{ width: `${percent}%` }}
-                            />
-                          </div>
-                        </div>
-                      </td>
-                      <td className="px-5 py-4 font-medium text-slate-700">
-                        {item.low_stock_threshold}
-                      </td>
-                      <td className="px-5 py-4 text-slate-500">{item.unit}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
-            <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl border border-[#ffcf83] bg-[#ffcf83]/25 text-slate-950">
-              <PackageSearch size={26} />
-            </div>
-            <h3 className="text-base font-semibold text-slate-950">
-              No low stock alerts
-            </h3>
-            <p className="mt-2 max-w-md text-sm leading-6 text-slate-500">
-              Inventory is currently above the configured thresholds.
-            </p>
-          </div>
-        )}
+      <section className="panel"><div className="panel-heading"><h2>Low-stock alerts</h2><Link to="/items" className="text-xs font-semibold text-amber-800">View inventory</Link></div>
+        <PagedDataTable list={lowStock} emptyText="All sellable variants are above their thresholds." columns={[
+          { key: "item", title: "Item / SKU", width: "42%", render: item => <div><strong className="cell-name" title={item.item_name}>{item.item_name}</strong><SkuText value={item.sku} /></div> },
+          { key: "available", title: "Available", align: "right", render: item => stockDisplay(item.stock_quantity, item.unit) },
+          { key: "threshold", title: "Threshold", align: "right", render: item => stockDisplay(item.low_stock_threshold, item.unit) },
+          { key: "remaining", title: "Threshold remaining", align: "right", render: item => `${Number(item.low_stock_threshold) > 0 ? Math.min(100, Number(item.stock_quantity) / Number(item.low_stock_threshold) * 100).toFixed(0) : 0}%` },
+        ]} />
       </section>
     </div>
   );

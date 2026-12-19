@@ -12,7 +12,7 @@ const initialDraft = {
 
 export const fetchSuppliers = createAsyncThunk("suppliers/fetchSuppliers", async (_, { rejectWithValue }) => {
   try {
-    const response = await axiosClient.get("/api/suppliers");
+    const response = await axiosClient.get("/api/suppliers", { params: { lookup: true } });
     return response.data.data;
   } catch (error) {
     return rejectWithValue(error.response?.data?.message || "Failed to fetch suppliers.");

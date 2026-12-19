@@ -1,3 +1,4 @@
+import { formatInputDecimal } from "../../utils/formatters";
 import { createAsyncThunk, createSlice } from "@reduxjs/toolkit";
 import axiosClient from "../../api/axiosClient";
 
@@ -8,17 +9,22 @@ const initialDraft = {
   item_name: "",
   sku: "",
   category: "",
-  unit: "kg",
+  unit: "g",
+  stock_unit: "kg",
+  default_purchase_unit: "kg", default_selling_unit: "kg",
+  allowed_purchase_units: ["kg", "g", "mg"], allowed_selling_units: ["kg", "g", "mg"],
+  sale_pricing_unit: "kg", purchase_pricing_unit: "kg", purchase_price: "0.00",
+  weight_precision: "0.001",
   average_cost: "0.00",
   sale_price: "0.00",
   stock_quantity: "0.00",
   low_stock_threshold: "0.00",
 };
 
-export const fetchItems = createAsyncThunk("items/fetchItems", async (_, { rejectWithValue, signal }) => {
+export const fetchItems = createAsyncThunk("items/fetchItems", async (params, { rejectWithValue, signal }) => {
   const requestId = ++itemsFetchSeq;
   try {
-    const response = await axiosClient.get("/api/items", { signal });
+    const response = await axiosClient.get("/api/items", { signal, params: { lookup: true, ...(params || {}) } });
     const raw = response.data?.data;
     const data = Array.isArray(raw) ? raw : [];
     return { data, requestId };
@@ -33,22 +39,22 @@ export const fetchItems = createAsyncThunk("items/fetchItems", async (_, { rejec
   }
 });
 
-export const createItem = createAsyncThunk("items/createItem", async (_, { getState, rejectWithValue }) => {
+export const createItem = createAsyncThunk("items/createItem", async (draft, { getState, rejectWithValue }) => {
   try {
-    const payload = { ...getState().items.draft };
+    const payload = { ...(draft || getState().items.draft) };
     delete payload.sku;
-    await axiosClient.post("/api/items", payload);
-    return true;
+    const response = await axiosClient.post("/api/items", payload);
+    return response.data.data;
   } catch (error) {
     return rejectWithValue(error.response?.data?.message || "Failed to create item.");
   }
 });
 
-export const updateItem = createAsyncThunk("items/updateItem", async (_, { getState, rejectWithValue }) => {
+export const updateItem = createAsyncThunk("items/updateItem", async (changes, { getState, rejectWithValue }) => {
   try {
     const { editingId, draft } = getState().items;
-    await axiosClient.put(`/api/items/${editingId}`, draft);
-    return true;
+    const response = await axiosClient.put(`/api/items/${changes?.id || editingId}`, changes?.draft || draft);
+    return response.data.data;
   } catch (error) {
     return rejectWithValue(error.response?.data?.message || "Failed to update item.");
   }
@@ -93,6 +99,8 @@ const itemsSlice = createSlice({
       const item = action.payload;
       state.editingId = item.id;
       state.draft = {
+        ...item,
+        stock_unit: item.unit,
         item_name: item.item_name,
         sku: item.sku,
         category: item.category || "",
@@ -102,6 +110,9 @@ const itemsSlice = createSlice({
         stock_quantity: item.stock_quantity,
         low_stock_threshold: item.low_stock_threshold,
       };
+      for (const name of ["average_cost", "sale_price", "purchase_price", "stock_quantity", "low_stock_threshold", "weight_precision"]) {
+        if (state.draft[name] != null) state.draft[name] = formatInputDecimal(state.draft[name]);
+      }
     },
     resetItemDraft: (state) => {
       state.editingId = null;

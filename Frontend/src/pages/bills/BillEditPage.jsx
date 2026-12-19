@@ -1,3 +1,8 @@
+import CompactPageHeader from "../../components/common/CompactPageHeader";
+import CompactStatsCard from "../../components/common/CompactStatsCard";
+import ResponsiveTable from "../../components/common/ResponsiveTable";
+import UomLineEditor from "../../components/UomLineEditor";
+import { calculateLine, sumMoney, stockDisplay, invoiceTotals } from "../../utils/uom";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
@@ -6,9 +11,9 @@ import axiosClient from "../../api/axiosClient";
 import { fetchCustomers } from "../../features/customers/customersSlice";
 import { fetchFinancialAccounts } from "../../features/accounts/accountsSlice";
 import { fetchItems } from "../../features/items/itemsSlice";
-import { formatCurrency } from "../../utils/formatters";
+import { formatCurrency, formatInputDecimal } from "../../utils/formatters";
 
-const accentColor = "#ffcf83";
+
 
 const emptyForm = {
   customer_id: "",
@@ -47,10 +52,12 @@ export default function BillEditPage() {
       setBill(b);
       setLineRows(
         (b.sale_items || []).map((r, i) => ({
+          ...r,
+          actual_measured_quantity: formatInputDecimal(r.actual_measured_quantity),
           key: `line-${r.id}-${i}`,
           item_id: String(r.item_id),
-          quantity: String(r.quantity),
-          unit_price: String(r.unit_price),
+          quantity: formatInputDecimal(r.entered_quantity || r.quantity),
+          unit_price: formatInputDecimal(r.unit_price),
         })),
       );
       setForm({
@@ -83,26 +90,22 @@ export default function BillEditPage() {
   }, [dispatch]);
 
   useEffect(() => {
-    loadBill();
+    void Promise.resolve().then(loadBill);
   }, [loadBill]);
 
-  const subtotal = useMemo(() => {
-    let cents = 0;
-    for (const row of lineRows) {
-      const q = Number(row.quantity) || 0;
-      const p = Number(row.unit_price) || 0;
-      cents += Math.round(q * p * 100);
-    }
-    return cents / 100;
-  }, [lineRows]);
+  const calculateRow = (row) => {
+    const item = itemList.find(item => String(item.id) === String(row.item_id));
+    return item ? calculateLine(item, row) : { line_total: "0.00", error: "Select an item." };
+  };
+  const subtotal = Number(sumMoney(lineRows.map(row => calculateRow(row).line_total)));
 
   const { discount, tax, total, paidNum, balanceDue } = useMemo(() => {
     const d = Math.max(0, Number(form.discount_amount) || 0);
     const t = Math.max(0, Number(form.tax_amount) || 0);
-    const tot = Math.round((subtotal - d + t) * 100) / 100;
-    const p = Math.max(0, Number(form.paid_amount) || 0);
-    const pCapped = tot >= 0 ? Math.min(p, tot) : 0;
-    const bal = Math.max(0, Math.round((tot - pCapped) * 100) / 100);
+    let calculated;
+    try { calculated = invoiceTotals(String(subtotal), { discount: String(d), tax: String(t), paid: form.paid_amount }); }
+    catch { calculated = { total: "0", paid: "0", balance: "0" }; }
+    const tot = Number(calculated.total), pCapped = Number(calculated.paid), bal = Number(calculated.balance);
     return {
       discount: d,
       tax: t,
@@ -122,8 +125,7 @@ export default function BillEditPage() {
         String(r.item_id).trim() !== "" &&
         Number.isFinite(iid) &&
         iid > 0 &&
-        Number(r.quantity) > 0 &&
-        Number(r.unit_price) > 0
+        !calculateRow(r).error
       );
     });
   const canSubmit =
@@ -160,8 +162,10 @@ export default function BillEditPage() {
   const onItemChange = (key, itemId) => {
     const it = itemList.find((i) => String(i.id) === String(itemId));
     setLine(key, {
+      selected_unit: it?.default_selling_unit, pricing_unit: it?.sale_pricing_unit,
+      selling_mode: "weight", requested_amount: "", actual_measured_quantity: "", quantity: "1",
       item_id: String(itemId),
-      unit_price: it ? String(it.sale_price) : "0",
+      unit_price: it ? formatInputDecimal(it.sale_price) : "0",
     });
   };
 
@@ -182,7 +186,9 @@ export default function BillEditPage() {
       const sale_items = lineRows.map((r) => ({
         item_id: parseInt(r.item_id, 10),
         quantity: String(r.quantity),
-        unit_price: String(r.unit_price),
+        unit_price: formatInputDecimal(r.unit_price), selected_unit: r.selected_unit, pricing_unit: r.pricing_unit,
+        selling_mode: r.selling_mode || "weight", requested_amount: r.requested_amount,
+        actual_measured_quantity: calculateRow(r).actual_measured_quantity,
       }));
       const payload = {
         sale_items,
@@ -241,102 +247,13 @@ export default function BillEditPage() {
 
   return (
     <div className="space-y-6">
-      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <div
-          className="h-1.5 w-full"
-          style={{ backgroundColor: accentColor }}
-        />
-        <div className="flex flex-col gap-5 p-6 lg:flex-row lg:items-center lg:justify-between">
-          <div>
-            <Link
-              to={`/bills/${billId}`}
-              className="mb-3 inline-flex items-center gap-2 text-sm font-semibold text-slate-500 transition hover:text-slate-950"
-            >
-              <ArrowLeft size={16} />
-              Back to bill
-            </Link>
-            <div className="mb-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">
-              <span
-                className="h-2 w-2 rounded-full"
-                style={{ backgroundColor: accentColor }}
-              />
-              Update Bill
-            </div>
-            <h1 className="text-3xl font-bold tracking-tight text-slate-950">
-              Edit bill
-            </h1>
-            <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-500">
-              Update saved bill lines, customer, payment and totals. Stock,
-              balances and journals continue to follow the existing update flow.
-            </p>
-          </div>
+      <CompactPageHeader title="Edit bill" subtitle={`${bill.invoice_number} / ${new Date(bill.sale_date).toLocaleString()}`}><Link className="secondary-btn" to={`/bills/${billId}`}><ArrowLeft size={14} />Back to bill</Link></CompactPageHeader>
 
-          <div className="rounded-2xl border border-slate-200 bg-slate-950 px-5 py-4 text-white shadow-sm sm:min-w-[260px]">
-            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-400">
-              Invoice
-            </p>
-            <p className="mt-2 font-mono text-lg font-bold text-white">
-              {bill.invoice_number}
-            </p>
-            <p className="mt-1 text-xs text-slate-400">
-              {new Date(bill.sale_date).toLocaleString()}
-            </p>
-          </div>
-        </div>
-      </section>
+      <section className="stats-grid"><CompactStatsCard title="Subtotal" value={formatCurrency(subtotal)} /><CompactStatsCard title="Discount" value={formatCurrency(discount)} /><CompactStatsCard title="Tax" value={formatCurrency(tax)} /><CompactStatsCard title="Total" value={formatCurrency(total)} /><CompactStatsCard title="Paid" value={formatCurrency(paidNum)} /><CompactStatsCard title="Balance due" value={formatCurrency(balanceDue)} accent /></section>
 
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">
-            Subtotal
-          </p>
-          <p className="mt-3 text-2xl font-bold text-slate-950">
-            {formatCurrency(subtotal)}
-          </p>
-          <p className="mt-2 text-sm text-slate-500">
-            Calculated from line items
-          </p>
-        </div>
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">
-            Discount
-          </p>
-          <p className="mt-3 text-2xl font-bold text-slate-950">
-            {formatCurrency(discount)}
-          </p>
-          <p className="mt-2 text-sm text-slate-500">Manual adjustment</p>
-        </div>
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">
-            Total
-          </p>
-          <p className="mt-3 text-2xl font-bold text-slate-950">
-            {formatCurrency(total)}
-          </p>
-          <p className="mt-2 text-sm text-slate-500">After discount and tax</p>
-        </div>
-        <div className="rounded-2xl border border-[#ffcf83] bg-[#ffcf83]/20 p-5 shadow-sm">
-          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-600">
-            Balance due
-          </p>
-          <p className="mt-3 text-2xl font-bold text-slate-950">
-            {formatCurrency(balanceDue)}
-          </p>
-          <p className="mt-2 text-sm text-slate-600">Based on paid amount</p>
-        </div>
-      </div>
+      <p className="report-note">Saving updates this invoice's stock, customer balance and payment records.</p>
 
-      <div className="flex gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-5 py-4 text-sm text-amber-950">
-        <Info className="h-5 w-5 shrink-0" />
-        <p>
-          Changing lines <strong>returns old quantities to stock</strong> and{" "}
-          <strong>deducts the new</strong> ones. Totals, customer balance,
-          receipt account, and the sale journal are rebuilt by the existing bill
-          update logic.
-        </p>
-      </div>
-
-      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">
+      <div className="grid gap-3">
         <form onSubmit={handleSubmit} className="space-y-6">
           <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
             <div className="flex flex-col gap-3 border-b border-slate-200 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
@@ -359,8 +276,8 @@ export default function BillEditPage() {
               </button>
             </div>
 
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[760px] text-left text-sm">
+            <div className="">
+              <ResponsiveTable listing={false}><table className="invoice-editor-table">
                 <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-[0.12em] text-slate-500">
                   <tr>
                     <th className="px-4 py-3 font-semibold">Item</th>
@@ -378,12 +295,7 @@ export default function BillEditPage() {
                     const it = itemList.find(
                       (i) => String(i.id) === String(row.item_id),
                     );
-                    const line =
-                      Math.round(
-                        (Number(row.quantity) || 0) *
-                          (Number(row.unit_price) || 0) *
-                          100,
-                      ) / 100;
+                    const line = calculateRow(row).line_total;
                     return (
                       <tr
                         key={row.key}
@@ -391,11 +303,12 @@ export default function BillEditPage() {
                       >
                         <td className="px-4 py-3">
                           <select
+                            aria-label="Invoice item"
                             value={row.item_id}
                             onChange={(e) =>
                               onItemChange(row.key, e.target.value)
                             }
-                            className="w-full min-w-[190px] rounded-xl border border-slate-200 bg-white p-2 text-sm focus:border-[#ffcf83] focus:outline-none focus:ring-2 focus:ring-[#ffcf83]/40"
+                            className="w-full rounded-xl border border-slate-200 bg-white p-2 text-sm focus:border-[#ffcf83] focus:outline-none focus:ring-2 focus:ring-[#ffcf83]/40"
                           >
                             <option value="">
                               {itemList.length
@@ -410,31 +323,10 @@ export default function BillEditPage() {
                           </select>
                         </td>
                         <td className="px-4 py-3 font-medium text-slate-600">
-                          {it != null ? it.stock_quantity : "—"}
+                          {it != null ? stockDisplay(it.stock_quantity, it.unit) : "—"}
                         </td>
-                        <td className="px-4 py-3">
-                          <input
-                            type="number"
-                            min="0"
-                            step="0.01"
-                            value={row.quantity}
-                            onChange={(e) =>
-                              setLine(row.key, { quantity: e.target.value })
-                            }
-                            className="w-full rounded-xl border border-slate-200 p-2 focus:border-[#ffcf83] focus:outline-none focus:ring-2 focus:ring-[#ffcf83]/40"
-                          />
-                        </td>
-                        <td className="px-4 py-3">
-                          <input
-                            type="number"
-                            min="0"
-                            step="0.01"
-                            value={row.unit_price}
-                            onChange={(e) =>
-                              setLine(row.key, { unit_price: e.target.value })
-                            }
-                            className="w-full rounded-xl border border-slate-200 p-2 focus:border-[#ffcf83] focus:outline-none focus:ring-2 focus:ring-[#ffcf83]/40"
-                          />
+                        <td className="px-4 py-3" colSpan={2}>
+                          {it && <UomLineEditor item={it} value={row} showStock={false} onChange={patch => setLine(row.key, patch)} />}
                         </td>
                         <td className="px-4 py-3 text-right font-bold text-slate-950">
                           {formatCurrency(line)}
@@ -444,7 +336,7 @@ export default function BillEditPage() {
                             type="button"
                             onClick={() => removeLineRow(row.key)}
                             className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-rose-200 bg-white text-rose-600 transition hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-40"
-                            title="Remove line"
+                            title="Remove line" aria-label="Remove invoice line"
                             disabled={lineRows.length <= 1}
                           >
                             <Trash2 size={16} />
@@ -454,7 +346,7 @@ export default function BillEditPage() {
                     );
                   })}
                 </tbody>
-              </table>
+              </table></ResponsiveTable>
             </div>
           </section>
 
@@ -628,78 +520,7 @@ export default function BillEditPage() {
           </div>
         </form>
 
-        <aside className="space-y-4 xl:sticky xl:top-6 xl:self-start">
-          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-            <div
-              className="h-1 w-full"
-              style={{ backgroundColor: accentColor }}
-            />
-            <div className="p-5 text-sm">
-              <h2 className="text-base font-bold text-slate-950">
-                Summary preview
-              </h2>
-              <p className="mt-1 text-xs text-slate-500">
-                Live totals before saving changes.
-              </p>
 
-              <div className="mt-5 space-y-3">
-                <div className="flex justify-between text-slate-600">
-                  <span>Subtotal</span>
-                  <span className="font-semibold text-slate-950">
-                    {formatCurrency(subtotal)}
-                  </span>
-                </div>
-                <div className="flex justify-between text-slate-600">
-                  <span>Discount</span>
-                  <span>-{formatCurrency(discount)}</span>
-                </div>
-                <div className="flex justify-between text-slate-600">
-                  <span>Tax</span>
-                  <span>+{formatCurrency(tax)}</span>
-                </div>
-                <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3">
-                  <div className="flex justify-between font-bold text-slate-950">
-                    <span>Total</span>
-                    <span>{formatCurrency(total)}</span>
-                  </div>
-                </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="rounded-xl border border-slate-200 bg-white px-3 py-3">
-                    <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">
-                      Paid
-                    </p>
-                    <p className="mt-1 font-bold text-emerald-700">
-                      {formatCurrency(paidNum)}
-                    </p>
-                  </div>
-                  <div className="rounded-xl border border-slate-200 bg-white px-3 py-3">
-                    <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">
-                      Balance
-                    </p>
-                    <p
-                      className={
-                        balanceDue > 0.001
-                          ? "mt-1 font-bold text-amber-800"
-                          : "mt-1 font-bold text-emerald-700"
-                      }
-                    >
-                      {formatCurrency(balanceDue)}
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-4 text-xs leading-5 text-slate-600">
-            <p className="font-semibold text-slate-800">Original snapshot</p>
-            <p className="mt-1">
-              Invoice lines above replace this bill’s lines on save. Stock is
-              adjusted by reversing the old sale movement and applying the new
-              one.
-            </p>
-          </div>
-        </aside>
       </div>
     </div>
   );

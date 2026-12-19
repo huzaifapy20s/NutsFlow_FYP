@@ -1,9 +1,10 @@
 from flask import Blueprint, request
 from flask_jwt_extended import get_jwt_identity, jwt_required
 
-from app.models import Purchase
+from app.models import Purchase, db
 from app.services.purchase_service import PurchaseService
 from app.utils.api_response import error_response, success_response
+from app.services.listing_service import listing_response
 
 purchase_bp = Blueprint("purchase_bp", __name__)
 
@@ -15,16 +16,20 @@ def create_purchase():
         result = PurchaseService.create_purchase(request.get_json() or {}, int(get_jwt_identity()))
         return success_response(result, "Purchase created successfully.", 201)
     except ValueError as exc:
+        db.session.rollback()
         return error_response(str(exc), 400)
     except LookupError as exc:
+        db.session.rollback()
         return error_response(str(exc), 404)
     except Exception:
+        db.session.rollback()
         return error_response("Failed to create purchase.", 500)
 
 
 @purchase_bp.get("")
 @jwt_required()
 def list_purchases():
+    if request.args.get("lookup") != "true": return listing_response("purchases")
     purchases = (
         Purchase.query.order_by(Purchase.created_at.asc(), Purchase.id.asc()).all()
     )
@@ -63,10 +68,13 @@ def update_purchase(purchase_id: int):
         result = PurchaseService.update_purchase(purchase_id, request.get_json() or {}, int(get_jwt_identity()))
         return success_response(result, "Purchase updated successfully.", 200)
     except ValueError as exc:
+        db.session.rollback()
         return error_response(str(exc), 400)
     except LookupError as exc:
+        db.session.rollback()
         return error_response(str(exc), 404)
     except Exception:
+        db.session.rollback()
         return error_response("Failed to update purchase.", 500)
 
 
@@ -74,9 +82,14 @@ def update_purchase(purchase_id: int):
 @jwt_required()
 def delete_purchase(purchase_id: int):
     try:
-        PurchaseService.delete_purchase(purchase_id)
+        PurchaseService.delete_purchase(purchase_id, int(get_jwt_identity()))
         return success_response(None, "Purchase deleted successfully.", 200)
+    except ValueError as exc:
+        db.session.rollback()
+        return error_response(str(exc), 400)
     except LookupError as exc:
+        db.session.rollback()
         return error_response(str(exc), 404)
     except Exception:
+        db.session.rollback()
         return error_response("Failed to delete purchase.", 500)

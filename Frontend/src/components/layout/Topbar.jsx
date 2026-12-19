@@ -1,26 +1,12 @@
+import { Menu, LogOut, UserRound } from "lucide-react";
 import { useDispatch, useSelector } from "react-redux";
 import { logoutUser } from "../../features/auth/authSlice";
 
-export default function Topbar() {
+export default function Topbar({ onOpenMenu, mobileOpen }) {
   const dispatch = useDispatch();
-  const { user } = useSelector((state) => state.auth);
-
-  return (
-    <header className="flex items-center justify-between border-b border-slate-200 bg-white px-6 py-4">
-      <div>
-        <h2 className="text-lg font-semibold text-slate-900">Management Console</h2>
-        <p className="text-sm text-slate-500">Fast POS and clean accounting overview.</p>
-      </div>
-
-      <div className="flex items-center gap-3">
-        <div className="text-right">
-          <p className="text-sm font-medium text-slate-900">{user?.full_name || "User"}</p>
-          <p className="text-xs uppercase tracking-wide text-slate-500">{user?.role || "-"}</p>
-        </div>
-        <button className="secondary-btn" onClick={() => dispatch(logoutUser())}>
-          Logout
-        </button>
-      </div>
-    </header>
-  );
+  const { user } = useSelector(state => state.auth);
+  return <div className="workspace-topbar">
+    <div className="flex min-w-0 items-center gap-2"><button type="button" className="icon-button mobile-menu-button" aria-label="Open navigation" aria-expanded={mobileOpen} aria-controls="app-sidebar" onClick={onOpenMenu}><Menu size={20} /></button><span className="topbar-workspace">NutsFlow <span>/ Workspace</span></span></div>
+    <div className="topbar-user"><span className="user-avatar" aria-hidden="true"><UserRound size={16} /></span><span className="user-name" title={user?.full_name}>{user?.full_name || "User"}<small>{user?.role || "-"}</small></span><button className="secondary-btn logout-button" onClick={() => dispatch(logoutUser())}><LogOut size={14} /><span>Logout</span></button></div>
+  </div>;
 }

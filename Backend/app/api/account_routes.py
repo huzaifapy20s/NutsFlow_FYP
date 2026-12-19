@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from app.services.transaction_service import acquire_commerce_lock
+
 from datetime import date, datetime, time
 from decimal import Decimal
 
@@ -23,10 +25,18 @@ from app.models import (
 )
 from app.utils.api_response import error_response, success_response
 from app.utils.validators import parse_decimal
+from app.services.listing_service import listing_response, account_summary
+from app.utils.pagination import ledger_response
 
 account_bp = Blueprint("account_bp", __name__)
 
 _MONEY_ZERO = Decimal("0.00")
+
+
+@account_bp.get("/summary")
+@jwt_required()
+def get_account_summary():
+    return success_response(account_summary())
 
 
 def _money(value) -> Decimal:
@@ -237,6 +247,7 @@ def _create_manual_journal_entry(
 @account_bp.get("/chart-of-accounts")
 @jwt_required()
 def list_chart_of_accounts():
+    if request.args.get("lookup") != "true": return listing_response("chart")
     accounts = ChartOfAccount.query.order_by(ChartOfAccount.account_code.asc()).all()
     return success_response(
         [
@@ -280,6 +291,7 @@ def create_chart_of_account():
 @account_bp.get("/financial-accounts")
 @jwt_required()
 def list_financial_accounts():
+    if request.args.get("lookup") != "true": return listing_response("financial")
     accounts = FinancialAccount.query.order_by(FinancialAccount.account_name.asc()).all()
     return success_response(
         [
@@ -341,6 +353,7 @@ def create_general_journal_entry():
     try:
         # OPTIONS must be open for CORS preflight, but POST still requires JWT.
         verify_jwt_in_request()
+        acquire_commerce_lock()
 
         payload = request.get_json() or {}
         ledger_type = _clean_text(payload.get("ledger_type") or payload.get("entity_type") or "chart").lower()
@@ -626,7 +639,7 @@ def get_general_ledger(account_id: int):
                 }
             )
 
-        return success_response(
+        return ledger_response(
             {
                 "account": {
                     "id": account.id,
@@ -805,7 +818,7 @@ def get_customer_ledger(customer_id: int):
                 }
             )
 
-        return success_response(
+        return ledger_response(
             {
                 "account": {
                     "id": customer.id,
@@ -985,7 +998,7 @@ def get_supplier_ledger(supplier_id: int):
                 }
             )
 
-        return success_response(
+        return ledger_response(
             {
                 "account": {
                     "id": supplier.id,

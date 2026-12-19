@@ -1,5 +1,6 @@
 import { Children, cloneElement, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { Ellipsis } from "lucide-react";
 
 // The first child is the trigger button; the second is the open menu panel.
 export default function ActionMenu({ open, onClose, children }) {
@@ -79,10 +80,13 @@ export default function ActionMenu({ open, onClose, children }) {
       keyboardOpenRef.current = event.detail === 0;
     }}>
       {cloneElement(trigger, {
+        className: "row-action-button",
+        "aria-label": trigger.props["aria-label"] || "Row actions",
+        title: trigger.props.title || "Row actions",
         "aria-haspopup": "menu",
         "aria-expanded": open,
         "aria-controls": open ? menuId : undefined,
-      })}
+      }, <Ellipsis size={16} />)}
       {open && panel ? createPortal(
         <div
           ref={menuRef}

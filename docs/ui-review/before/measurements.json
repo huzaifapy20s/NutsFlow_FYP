@@ -1,0 +1,691 @@
+{
+  "errors": [],
+  "measurements": [],
+  "requests": [
+    {
+      "endpoint": "/api/catalog/lookup",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/catalog/lookup",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/items",
+      "query": "?include_inactive=true",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/catalog/lookup",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/catalog/lookup",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/items",
+      "query": "?include_inactive=true",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/customers",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/customers",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/customers",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/customers",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/suppliers",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/suppliers",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/suppliers",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/suppliers",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/purchases",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/suppliers",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/items",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/accounts/financial-accounts",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/accounts/chart-of-accounts",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/purchases",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/suppliers",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/items",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/accounts/financial-accounts",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/accounts/chart-of-accounts",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/purchases",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/items",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/accounts/financial-accounts",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/accounts/chart-of-accounts",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/purchases",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/items",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/accounts/financial-accounts",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/accounts/chart-of-accounts",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/sales",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/sales",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/sales",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/sales",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/expenses",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/accounts/chart-of-accounts",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/accounts/financial-accounts",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/expenses",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/accounts/chart-of-accounts",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/accounts/financial-accounts",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/expenses",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/expenses",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/accounts/chart-of-accounts",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/accounts/financial-accounts",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/customers",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/suppliers",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/accounts/chart-of-accounts",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/accounts/financial-accounts",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/customers",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/suppliers",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/accounts/chart-of-accounts",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/accounts/financial-accounts",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/customers",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/suppliers",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/accounts/chart-of-accounts",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/accounts/financial-accounts",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/customers",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/suppliers",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/catalog/lookup",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/catalog/lookup",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/catalog/lookup",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/catalog/lookup",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/catalog/lookup",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/reports/stock",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/catalog/lookup",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/reports/stock",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/reports/stock",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/reports/stock",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/catalog/lookup",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/reports/sales",
+      "query": "?period=daily",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/catalog/lookup",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/reports/sales",
+      "query": "?period=daily",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/reports/sales",
+      "query": "?period=daily",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/reports/sales",
+      "query": "?period=daily",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/catalog/lookup",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/catalog/lookup",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/reports/products",
+      "query": "?group_by=variant",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/reports/products",
+      "query": "?group_by=variant",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/catalog/lookup",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/reports/best-selling",
+      "query": "?limit=20",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/catalog/lookup",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/reports/best-selling",
+      "query": "?limit=20",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/reports/best-selling",
+      "query": "?limit=20",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/reports/best-selling",
+      "query": "?limit=20",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/reports/profit-loss",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/reports/profit-loss",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/reports/profit-loss",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/reports/profit-loss",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/reports/income-statement",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/reports/income-statement",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/reports/income-statement",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/reports/income-statement",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/accounts/general-ledger/1",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/accounts/general-ledger/1",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/accounts/general-ledger/1",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/accounts/general-ledger/1",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/dashboard/summary",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/dashboard/low-stock",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/reports/sales",
+      "query": "?period=daily",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/purchases",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/dashboard/summary",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/dashboard/low-stock",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/reports/sales",
+      "query": "?period=daily",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/purchases",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/dashboard/summary",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/dashboard/low-stock",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/reports/sales",
+      "query": "?period=daily",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/purchases",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/dashboard/summary",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/dashboard/low-stock",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/reports/sales",
+      "query": "?period=daily",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/purchases",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/items",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/customers",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/accounts/financial-accounts",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/items",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/customers",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/accounts/financial-accounts",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/items",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/customers",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/accounts/financial-accounts",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/items",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/customers",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/accounts/financial-accounts",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/sales/1",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/sales/1",
+      "query": "",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/sales/1",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/sales/1",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/customers",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/accounts/financial-accounts",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/customers",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/accounts/financial-accounts",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/items",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/sales/1",
+      "query": "",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/sales/1",
+      "query": "",
+      "method": "GET"
+    }
+  ]
+}

@@ -1,5 +1,7 @@
-import { createAsyncThunk, createSlice } from "@reduxjs/toolkit";
+import { createAsyncThunk, createSlice, nanoid } from "@reduxjs/toolkit";
 import axiosClient from "../../api/axiosClient";
+
+import { calculateLine, sumMoney, exceedsQuantity, invoiceTotals } from "../../utils/uom";
 
 const initialState = {
   invoice_number: "",
@@ -21,25 +23,26 @@ function roundMoney(value) {
 
 /** Per-line cent rounding; matches API line totals. */
 export function subtotalFromCart(cartItems) {
-  let cents = 0;
-  for (const row of cartItems) {
-    const q = Number(row.quantity || 0);
-    const p = Number(row.unit_price || 0);
-    cents += Math.round(q * p * 100);
-  }
-  return cents / 100;
+  return Number(sumMoney(cartItems.map(row => calculateLine(row, row).line_total)));
 }
 
 export const submitSale = createAsyncThunk("pos/submitSale", async (_, { getState, rejectWithValue }) => {
   try {
     const state = getState().pos;
+    const totals = {};
+    for (const row of state.cartItems) {
+      const computed = calculateLine(row, row);
+      if (computed.error) return rejectWithValue(`${row.item_name}: ${computed.error}`);
+      totals[row.item_id] = sumMoney([totals[row.item_id] || "0", computed.base_quantity]);
+      if (exceedsQuantity(totals[row.item_id], row.available_stock)) return rejectWithValue(`Insufficient stock for ${row.item_name}.`);
+    }
     const customerId = String(state.customer_id || "").trim();
     const receiptAccountId = String(state.receipt_account_id || "").trim();
     const subtotal = subtotalFromCart(state.cartItems);
     let pct = Number(String(state.discount_percent ?? "0").replace(/,/g, "."));
     if (!Number.isFinite(pct) || pct < 0) pct = 0;
     if (pct > 100) pct = 100;
-    const discount_amount = roundMoney((subtotal * pct) / 100);
+    const discount_amount = Number(invoiceTotals(String(subtotal), { percent: String(pct) }).discount);
     const totalAfterDiscount = roundMoney(subtotal - discount_amount);
     if (totalAfterDiscount < 0) {
       return rejectWithValue("Invalid discount: total would be negative.");
@@ -71,6 +74,11 @@ export const submitSale = createAsyncThunk("pos/submitSale", async (_, { getStat
         item_id: item.item_id,
         quantity: item.quantity,
         unit_price: item.unit_price,
+        selected_unit: item.selected_unit,
+        pricing_unit: item.pricing_unit,
+        selling_mode: item.selling_mode,
+        requested_amount: item.selling_mode === "amount" ? item.requested_amount : null,
+        actual_measured_quantity: calculateLine(item, item).actual_measured_quantity,
       })),
     };
     const response = await axiosClient.post("/api/sales", payload);
@@ -90,26 +98,26 @@ const posSlice = createSlice({
     },
     addToCart: (state, action) => {
       const item = action.payload;
-      const existing = state.cartItems.find((row) => row.item_id === item.id);
-      if (existing) {
-        existing.quantity = String(Number(existing.quantity) + 1);
-      } else {
-        state.cartItems.push({
-          item_id: item.id,
-          item_name: item.item_name,
-          available_stock: item.stock_quantity,
-          quantity: "1.00",
-          unit_price: item.sale_price,
-        });
-      }
+      const row = { ...item, cart_id: nanoid(), item_id: item.item_id || item.id,
+        item_name: item.item_name, available_stock: item.stock_quantity,
+        quantity: item.quantity || "1", selected_unit: item.selected_unit || item.default_selling_unit,
+        pricing_unit: item.pricing_unit || item.sale_pricing_unit,
+        selling_mode: item.selling_mode || "weight", unit_price: item.unit_price || item.sale_price,
+      };
+      const calculation = calculateLine(row, row);
+      state.cartItems.push({ ...row, ...calculation, entered_quantity: row.quantity });
     },
     updateCartItem: (state, action) => {
-      const { itemId, field, value } = action.payload;
-      const row = state.cartItems.find((item) => item.item_id === itemId);
-      if (row) row[field] = value;
+      const { itemId, field, value, patch } = action.payload;
+      const row = state.cartItems.find((item) => item.cart_id === itemId);
+      if (row) {
+        if (patch) Object.assign(row, patch);
+        else row[field] = value;
+        Object.assign(row, calculateLine(row, row), { entered_quantity: row.quantity });
+      }
     },
     removeFromCart: (state, action) => {
-      state.cartItems = state.cartItems.filter((item) => item.item_id !== action.payload);
+      state.cartItems = state.cartItems.filter((item) => item.cart_id !== action.payload);
     },
     clearCart: () => {
       return { ...initialState };

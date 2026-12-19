@@ -6,6 +6,7 @@ from app.api.customer_routes import customer_bp
 from app.api.dashboard_routes import dashboard_bp
 from app.api.expense_routes import expense_bp
 from app.api.item_routes import item_bp
+from app.api.catalog_routes import catalog_bp
 from app.api.payment_routes import payment_bp
 from app.api.purchase_routes import purchase_bp
 from app.api.report_routes import report_bp
@@ -15,6 +16,7 @@ from app.api.supplier_routes import supplier_bp
 
 def register_blueprints(app: Flask) -> None:
     app.register_blueprint(auth_bp, url_prefix="/api/auth")
+    app.register_blueprint(catalog_bp, url_prefix="/api/catalog")
     app.register_blueprint(item_bp, url_prefix="/api/items")
     app.register_blueprint(customer_bp, url_prefix="/api/customers")
     app.register_blueprint(supplier_bp, url_prefix="/api/suppliers")

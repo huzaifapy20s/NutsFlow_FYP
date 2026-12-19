@@ -1,3 +1,4 @@
+from app.services.transaction_service import atomic_commerce
 from app.models import (
     Customer,
     CustomerPayment,
@@ -16,6 +17,7 @@ from app.utils.validators import parse_decimal, parse_int, require_fields
 
 class PaymentService:
     @staticmethod
+    @atomic_commerce
     def create_customer_payment(payload: dict, user_id: int) -> dict:
         require_fields(payload, ["customer_id", "account_id", "amount", "payment_method"])
 
@@ -79,6 +81,7 @@ class PaymentService:
         }
 
     @staticmethod
+    @atomic_commerce
     def create_supplier_payment(payload: dict, user_id: int) -> dict:
         require_fields(payload, ["supplier_id", "account_id", "amount", "payment_method"])
 

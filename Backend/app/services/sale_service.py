@@ -5,6 +5,9 @@ from app.models.enums import PaymentMethod as PaymentMethodEnum
 from app.services.accounting_service import AccountingService
 from app.services.inventory_service import InventoryService
 from app.services.invoice_number_service import InvoiceNumberService
+from app.services.catalog_service import snapshot, serialize_snapshot
+from app.services.uom_service import calculate_line, serialize_line, money
+from app.services.transaction_service import atomic_commerce, lock_items
 from app.utils.validators import parse_decimal, parse_int, require_fields
 
 
@@ -22,34 +25,28 @@ class SaleService:
         sale_item_objects: list = []
 
         for row in sale_items_data:
-            require_fields(row, ["item_id", "quantity"])
-            item = Item.query.get(parse_int(row["item_id"], "item_id"))
-            if not item or not item.is_active:
+            require_fields(row, ["item_id"])
+        locked = lock_items([row["item_id"] for row in sale_items_data])
+        for row in sale_items_data:
+            require_fields(row, ["item_id"])
+            item = locked.get(parse_int(row["item_id"], "item_id"))
+            if not item or not item.is_sellable:
                 raise LookupError("One or more items were not found or inactive.")
 
-            quantity = parse_decimal(row["quantity"], "quantity", allow_zero=False)
-            unit_price = parse_decimal(
-                row.get("unit_price", item.sale_price),
-                "unit_price",
-                allow_zero=False,
-            )
-            unit_cost_snapshot = item.average_cost
-            line_total = (quantity * unit_price).quantize(Decimal("0.01"))
-            subtotal += line_total
-
-            sale_item_objects.append(
-                SaleItem(
-                    item_id=item.id,
-                    quantity=quantity,
-                    unit_price=unit_price,
-                    unit_cost_snapshot=unit_cost_snapshot,
-                    line_total=line_total,
-                )
-            )
+            values = calculate_line(item, row)
+            subtotal += values["line_total"]
+            sale_item_objects.append(SaleItem(
+                item_id=item.id, quantity=values["quantity"], unit_price=values["rate"],
+                unit_cost_snapshot=item.average_cost,
+                **snapshot(item),
+                **{key: values[key] for key in ("line_total", "entered_quantity", "actual_measured_quantity",
+                    "selected_unit", "base_unit", "conversion_factor", "pricing_unit", "selling_mode", "requested_amount")},
+            ))
 
         return (subtotal, sale_item_objects)
 
     @staticmethod
+    @atomic_commerce
     def create_sale(payload: dict, user_id: int) -> dict:
         require_fields(payload, ["sale_items"])
 
@@ -77,6 +74,8 @@ class SaleService:
                 raise LookupError("Receipt account not found or inactive.")
 
         total_amount = (subtotal - discount_amount + tax_amount).quantize(Decimal("0.01"))
+        if total_amount < 0:
+            raise ValueError("Discount cannot exceed the subtotal plus tax.")
         if paid_amount > total_amount:
             raise ValueError("paid_amount cannot exceed total_amount.")
 
@@ -162,10 +161,11 @@ class SaleService:
             "notes": sale.notes,
             "sale_items": [
                 {
+                    **serialize_line(item),
                     "id": item.id,
                     "item_id": item.item_id,
-                    "item_name": item.item.item_name,
-                    "quantity": str(item.quantity),
+                    **serialize_snapshot(item),
+
                     "unit_price": str(item.unit_price),
                     "unit_cost_snapshot": str(item.unit_cost_snapshot),
                     "line_total": str(item.line_total),
@@ -175,11 +175,15 @@ class SaleService:
         }
 
     @staticmethod
+    @atomic_commerce
     def delete_sale(sale_id: int, user_id: int) -> dict:
-        sale = Sale.query.get(sale_id)
+        sale = Sale.query.filter_by(id=sale_id).with_for_update().first()
         if not sale:
             raise LookupError("Sale not found.")
 
+        if sale.customer_payments:
+            raise ValueError("Reverse linked customer payments before editing or deleting this sale.")
+        lock_items([line.item_id for line in sale.sale_items])
         # Reverse inventory changes — add sold quantities back to stock
         InventoryService.reverse_sale_stock(sale, sale.sale_items, user_id)
 
@@ -190,11 +194,10 @@ class SaleService:
         if sale.customer and sale.balance_due > 0:
             sale.customer.opening_balance -= sale.balance_due
 
-        # Reverse payment account balance if applicable
-        if sale.paid_amount > 0:
-            # Note: In a real implementation, you'd need to track which account received the payment
-            # For now, we'll assume it was handled in the accounting service
-            pass
+        if sale.receipt_account and sale.paid_amount > 0:
+            if sale.receipt_account.current_balance < sale.paid_amount:
+                raise ValueError("Cannot delete sale: receipt account has insufficient balance to reverse payment.")
+            sale.receipt_account.current_balance -= sale.paid_amount
 
         # Delete sale items first
         for sale_item in sale.sale_items:
@@ -207,6 +210,7 @@ class SaleService:
         return {"id": sale_id}
 
     @staticmethod
+    @atomic_commerce
     def update_sale(sale_id: int, payload: dict, user_id: int) -> dict:
         """Update bill totals, payment, customer, and receipt account.
 
@@ -218,10 +222,16 @@ class SaleService:
 
         This ensures stock is always correct in real time as quantities change.
         """
-        sale = Sale.query.get(sale_id)
+        sale = Sale.query.filter_by(id=sale_id).with_for_update().first()
         if not sale:
             raise LookupError("Sale not found.")
 
+        if sale.customer_payments:
+            raise ValueError("Reverse linked customer payments before editing or deleting this sale.")
+        lock_items([line.item_id for line in sale.sale_items] +
+                   [row["item_id"] for row in (payload.get("sale_items") or [])])
+        old_costs = {line.item_id: line.unit_cost_snapshot for line in sale.sale_items}
+        old_identity = {line.item_id: {name: getattr(line, name) for name in snapshot(line.item)} for line in sale.sale_items}
         old_balance_due = sale.balance_due
         old_paid = sale.paid_amount
         old_customer = sale.customer
@@ -265,6 +275,10 @@ class SaleService:
 
             # Step 4d: Build new SaleItem objects from incoming payload
             new_subtotal, new_item_objs = SaleService._build_sale_item_instances(sale_items_data)
+            for line in new_item_objs:
+                if line.item_id in old_costs:
+                    line.unit_cost_snapshot = old_costs[line.item_id]
+                    for name, value in old_identity[line.item_id].items(): setattr(line, name, value)
             sale.subtotal = new_subtotal
 
             # Step 4e: Assign sale_id to each new item and add to session

@@ -7,6 +7,36 @@ export function formatCurrency(value) {
   }).format(numericValue);
 }
 
+// Presentation rounding only. Never write these shortened values into a bill.
+export function formatDecimal(value, { maximumFractionDigits = 3, useGrouping = false } = {}) {
+  let text = String(value ?? "0");
+  if (!/^-?\d+(\.\d*)?$/.test(text)) {
+    const number = Number(text);
+    if (!Number.isFinite(number)) return "0";
+    text = number.toLocaleString("en-US", { useGrouping: false, maximumFractionDigits: 20 });
+  }
+  const negative = text.startsWith("-");
+  const [whole, fraction = ""] = text.replace(/^-/, "").split(".");
+  const scale = 10n ** BigInt(maximumFractionDigits);
+  let rounded = BigInt(whole) * scale + BigInt(fraction.slice(0, maximumFractionDigits).padEnd(maximumFractionDigits, "0") || "0");
+  if (Number(fraction[maximumFractionDigits] || 0) >= 5) rounded += 1n;
+  let integer = String(rounded / scale);
+  if (useGrouping) integer = integer.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const decimal = maximumFractionDigits ? String(rounded % scale).padStart(maximumFractionDigits, "0").replace(/0+$/, "") : "";
+  return `${negative && rounded ? "-" : ""}${integer}${decimal ? "." + decimal : ""}`;
+}
+
+// Remove database padding when loading a form, without rounding editable data.
+export function formatInputDecimal(value) {
+  if (value == null || value === "") return "";
+  return String(value).replace(/(\.\d*?[1-9])0+$|\.0+$/, "$1");
+}
+
+export function formatRate(value, unit, { currency = true } = {}) {
+  const number = formatDecimal(value, { maximumFractionDigits: 8, useGrouping: true });
+  return `${currency ? "Rs " : ""}${number}${unit ? "/" + unit : ""}`;
+}
+
 export function formatDate(value) {
   if (!value) return "-";
 

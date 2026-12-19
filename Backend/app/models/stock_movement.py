@@ -8,7 +8,7 @@ from decimal import Decimal
 from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Text, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.models.base import MONEY_PRECISION, QUANTITY_PRECISION, db, enum_column
+from app.models.base import MONEY_PRECISION, QUANTITY_PRECISION, COST_PRECISION, db, enum_column
 from app.models.enums import MovementType, ReferenceType
 
 if TYPE_CHECKING:
@@ -41,7 +41,7 @@ class StockMovement(db.Model):
     reference_type: Mapped[ReferenceType] = enum_column(ReferenceType)
     reference_id: Mapped[int] = mapped_column(nullable=False)
     quantity: Mapped[Decimal] = mapped_column(QUANTITY_PRECISION, nullable=False)
-    unit_cost: Mapped[Decimal | None] = mapped_column(MONEY_PRECISION, nullable=True)
+    unit_cost: Mapped[Decimal | None] = mapped_column(COST_PRECISION, nullable=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_by_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="RESTRICT"),

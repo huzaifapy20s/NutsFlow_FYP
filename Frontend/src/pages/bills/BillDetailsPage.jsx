@@ -1,6 +1,13 @@
+import useServerList from "../../hooks/useServerList";
+import SearchToolbar from "../../components/common/SearchToolbar";
+import Pagination from "../../components/common/Pagination";
+import ListFeedback from "../../components/common/ListFeedback";
+import ResponsiveTable from "../../components/common/ResponsiveTable";
+import CompactPageHeader from "../../components/common/CompactPageHeader";
+import CompactStatsCard from "../../components/common/CompactStatsCard";
 import ActionMenu from "../../components/ActionMenu";
-import { useEffect, useMemo, useState } from "react";
-import { useDispatch, useSelector } from "react-redux";
+import { useState } from "react";
+
 import { useNavigate } from "react-router-dom";
 import {
   Banknote,
@@ -16,11 +23,11 @@ import {
   WalletCards,
   X,
 } from "lucide-react";
-import { fetchItems } from "../../features/items/itemsSlice";
-import { fetchRecentBills } from "../../features/reports/reportsSlice";
+
+
 import { formatCurrency } from "../../utils/formatters";
 
-const accentColor = "#ffcf83";
+
 
 function toNumber(value) {
   const num = Number(value ?? 0);
@@ -57,96 +64,24 @@ function StatusBadge({ status }) {
   );
 }
 
-function BillMetric({ title, value, helper, icon: Icon, accent = false }) {
-  return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-md">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">
-            {title}
-          </p>
-          <p className="mt-3 text-2xl font-bold tracking-tight text-slate-950">
-            {value}
-          </p>
-          {helper ? (
-            <p className="mt-2 text-sm leading-5 text-slate-500">{helper}</p>
-          ) : null}
-        </div>
-        <div
-          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border ${
-            accent
-              ? "border-[#ffcf83] bg-[#ffcf83]/30 text-slate-950"
-              : "border-slate-200 bg-slate-50 text-slate-700"
-          }`}
-        >
-          <Icon size={20} strokeWidth={2} />
-        </div>
-      </div>
-    </div>
-  );
-}
+const BillMetric = CompactStatsCard;
 
 export default function BillDetailsPage() {
-  const dispatch = useDispatch();
+
   const navigate = useNavigate();
-  const { recentBills, loading, error } = useSelector((state) => state.reports);
   const [deleteLoading, setDeleteLoading] = useState(null);
   const [searchTerm, setSearchTerm] = useState("");
   const [activeActionBill, setActiveActionBill] = useState(null);
 
-  const bills = Array.isArray(recentBills) ? recentBills : [];
-  const normalizedSearch = searchTerm.trim().toLowerCase();
+  const [sort, setSort] = useState("id:asc");
+  const [filters, setFilters] = useState({});
+  const listing = useServerList("/api/sales", { ...filters, search: searchTerm, sort_by: sort.split(":")[0], sort_order: sort.split(":")[1] });
+  const bills = listing.rows;
+  const filteredBills = listing.rows;
 
-  const filteredBills = useMemo(() => {
-    if (!normalizedSearch) return bills;
 
-    return bills.filter((bill) => {
-      const billDate = formatDate(bill.sale_date);
-      const searchableText = [
-        bill.id,
-        bill.invoice_number,
-        bill.customer_name || "Walk-in customer",
-        bill.sale_date,
-        billDate,
-        bill.payment_status,
-        bill.total_amount,
-        bill.paid_amount,
-        bill.balance_due,
-      ]
-        .filter((value) => value !== null && value !== undefined)
-        .join(" ")
-        .toLowerCase();
 
-      return searchableText.includes(normalizedSearch);
-    });
-  }, [bills, normalizedSearch]);
-
-  const billStats = useMemo(() => {
-    const totalAmount = bills.reduce(
-      (sum, bill) => sum + toNumber(bill.total_amount),
-      0,
-    );
-    const paidAmount = bills.reduce(
-      (sum, bill) => sum + toNumber(bill.paid_amount),
-      0,
-    );
-    const balanceDue = bills.reduce(
-      (sum, bill) => sum + toNumber(bill.balance_due),
-      0,
-    );
-    const paidBills = bills.filter(
-      (bill) => String(bill.payment_status).toLowerCase() === "paid",
-    ).length;
-    const dueBills = bills.filter(
-      (bill) => toNumber(bill.balance_due) > 0,
-    ).length;
-
-    return { totalAmount, paidAmount, balanceDue, paidBills, dueBills };
-  }, [bills]);
-
-  useEffect(() => {
-    dispatch(fetchRecentBills());
-  }, [dispatch]);
+  const billStats = { totalAmount: listing.summary.total_amount || "0", paidAmount: listing.summary.paid_amount || "0", balanceDue: listing.summary.balance_due || "0", paidBills: listing.summary.paid_records || 0, dueBills: listing.summary.with_due || 0 };
 
   const handleViewBill = (billId) => {
     setActiveActionBill(null);
@@ -177,8 +112,7 @@ export default function BillDetailsPage() {
         throw new Error("Failed to delete bill");
       }
 
-      dispatch(fetchRecentBills());
-      dispatch(fetchItems());
+      listing.reload();
       setActiveActionBill(null);
     } catch (error) {
       console.error("Failed to delete bill:", error);
@@ -190,49 +124,12 @@ export default function BillDetailsPage() {
 
   return (
     <div className="space-y-6">
-      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <div
-          className="h-1.5 w-full"
-          style={{ backgroundColor: accentColor }}
-        />
-        <div className="flex flex-col gap-5 p-6 lg:flex-row lg:items-center lg:justify-between">
-          <div>
-            <div className="mb-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">
-              <span
-                className="h-2 w-2 rounded-full"
-                style={{ backgroundColor: accentColor }}
-              />
-              Sales Records
-            </div>
-            <h1 className="text-3xl font-bold tracking-tight text-slate-950">
-              Bill Details
-            </h1>
-            <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">
-              Review customer bills, payment status, outstanding balances, and
-              receipt actions from one clean workspace.
-            </p>
-          </div>
+      <CompactPageHeader title="Bills" subtitle="Sales invoices and collections" />
 
-          <div className="rounded-2xl border border-slate-200 bg-slate-950 px-5 py-4 text-white shadow-sm sm:min-w-[260px]">
-            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-400">
-              Total Outstanding
-            </p>
-            <div className="mt-2 flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-700 bg-white/10 text-[#ffcf83]">
-                <WalletCards size={18} />
-              </div>
-              <p className="text-lg font-bold text-white">
-                {formatCurrency(billStats.balanceDue)}
-              </p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+      <div className="stats-grid">
         <BillMetric
           title="Total bills"
-          value={bills.length}
+          value={listing.summary.records || 0}
           helper={`${billStats.paidBills} fully paid`}
           icon={ReceiptText}
           accent
@@ -255,68 +152,16 @@ export default function BillDetailsPage() {
           helper={formatCurrency(billStats.balanceDue)}
           icon={Users}
         />
+      <BillMetric title="Outstanding" value={formatCurrency(billStats.balanceDue)} icon={WalletCards} />
       </div>
 
-      {loading ? (
-        <div className="rounded-2xl border border-slate-200 bg-white px-6 py-12 text-center shadow-sm">
-          <div className="mx-auto h-9 w-9 animate-spin rounded-full border-b-2 border-slate-900" />
-          <p className="mt-4 text-sm font-semibold text-slate-700">
-            Loading bills...
-          </p>
-        </div>
-      ) : error ? (
-        <div className="rounded-2xl border border-rose-200 bg-rose-50 px-5 py-4 text-sm font-medium text-rose-700">
-          {error}
-        </div>
-      ) : (
         <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
-          <div className="flex flex-col gap-3 border-b border-slate-200 px-6 py-5 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <h2 className="text-lg font-bold text-slate-950">
-                Bills Directory
-              </h2>
-              <p className="mt-1 text-sm text-slate-500">
-                All saved bills with payment and balance tracking.
-              </p>
-            </div>
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-              <div className="relative w-full sm:w-80">
-                <Search
-                  size={16}
-                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
-                />
-                <input
-                  type="search"
-                  value={searchTerm}
-                  onChange={(event) => setSearchTerm(event.target.value)}
-                  placeholder="Search customer, invoice, date..."
-                  className="no-native-search-clear h-10 rounded-xl border-slate-200 bg-slate-50 pl-9 pr-10 text-sm font-medium"
-                />
-                {searchTerm ? (
-                  <button
-                    type="button"
-                    onClick={() => setSearchTerm("")}
-                    aria-label="Clear bill search"
-                    className="absolute right-2 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 hover:bg-white hover:text-slate-700"
-                  >
-                    <X size={14} />
-                  </button>
-                ) : null}
-              </div>
-              <div className="inline-flex w-fit items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-semibold text-slate-600">
-                <span
-                  className="h-2 w-2 rounded-full"
-                  style={{ backgroundColor: accentColor }}
-                />
-                {filteredBills.length}
-                {normalizedSearch ? ` of ${bills.length}` : ""} records
-              </div>
-            </div>
-          </div>
-
-          {filteredBills.length > 0 ? (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[1040px] text-left text-sm">
+          <SearchToolbar value={searchTerm} onChange={value => { setSearchTerm(value); setActiveActionBill(null); }} placeholder="Search invoice, customer or amount..." count={listing.pagination?.total_records} sort={sort} onSort={setSort} sortOptions={[["id:asc","Record order"],["date:desc","Latest first"],["total_amount:desc","Highest value"]]}><button type="button" className="primary-btn" onClick={() => navigate("/sales/pos")}>New Sale</button></SearchToolbar>
+          <div className="filter-bar"><label>From<input type="date" aria-label="Bills from" value={filters.date_from || ""} onChange={event => setFilters(current => ({ ...current, date_from: event.target.value }))} /></label><label>To<input type="date" aria-label="Bills to" value={filters.date_to || ""} onChange={event => setFilters(current => ({ ...current, date_to: event.target.value }))} /></label><select aria-label="Bill payment status" value={filters.payment_status || ""} onChange={event => setFilters(current => ({ ...current, payment_status: event.target.value }))}><option value="">All payment statuses</option><option value="due">With balance due</option><option value="paid">Fully paid</option></select>{Object.values(filters).some(Boolean) && <button type="button" className="clear-filters" onClick={() => setFilters({})}>Clear filters</button>}</div>
+        <ListFeedback list={listing} />
+        {listing.error || (listing.loading && !filteredBills.length) ? null : filteredBills.length > 0 ? (
+            <div className="">
+              <ResponsiveTable><table className="w-full text-left text-sm">
                 <thead className="border-b border-slate-200 bg-slate-50/80 text-xs uppercase tracking-[0.12em] text-slate-500">
                   <tr>
                     <th className="px-5 py-4 font-semibold">No.</th>
@@ -347,7 +192,7 @@ export default function BillDetailsPage() {
                       >
                         <td className="px-5 py-4 align-middle text-slate-500">
                           <span className="inline-flex h-7 min-w-7 items-center justify-center rounded-full border border-slate-200 bg-slate-50 px-2 text-xs font-semibold text-slate-600">
-                            {index + 1}
+                            {listing.offset + index + 1}
                           </span>
                         </td>
                         <td className="px-5 py-4 align-middle">
@@ -460,7 +305,7 @@ export default function BillDetailsPage() {
                     );
                   })}
                 </tbody>
-              </table>
+              </table></ResponsiveTable>
             </div>
           ) : (
             <div className="px-6 py-14 text-center">
@@ -477,8 +322,9 @@ export default function BillDetailsPage() {
               </p>
             </div>
           )}
-        </section>
-      )}
+
+      <Pagination pagination={listing.pagination} onPageChange={listing.setPage} loading={listing.loading} />
+      </section>
     </div>
   );
 }

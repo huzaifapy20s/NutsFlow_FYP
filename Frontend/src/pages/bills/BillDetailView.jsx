@@ -1,3 +1,6 @@
+import CompactPageHeader from "../../components/common/CompactPageHeader";
+import { formatRate } from "../../utils/formatters";
+import { groupedQuantities, quantityParts } from "../../utils/uom";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { useDispatch } from "react-redux";
@@ -112,7 +115,7 @@ export default function BillDetailView() {
   }, [billId]);
 
   useEffect(() => {
-    fetchBillDetails();
+    void Promise.resolve().then(fetchBillDetails);
   }, [fetchBillDetails]);
 
   const subtotal = useMemo(() => toNumber(bill?.subtotal), [bill]);
@@ -122,7 +125,7 @@ export default function BillDetailView() {
   const paid = useMemo(() => toNumber(bill?.paid_amount), [bill]);
   const balance = useMemo(() => toNumber(bill?.balance_due), [bill]);
   const totalQty = useMemo(
-    () => (bill?.sale_items || []).reduce((sum, item) => sum + toNumber(item.quantity), 0),
+    () => groupedQuantities(bill?.sale_items || [], "base_quantity", "base_unit"),
     [bill]
   );
 
@@ -518,6 +521,8 @@ export default function BillDetailView() {
           border: 1px solid #111827;
           padding: 4px 3px;
           vertical-align: top;
+          overflow-wrap: anywhere;
+          font-variant-numeric: tabular-nums;
         }
 
         .nf-items-table th {
@@ -529,23 +534,23 @@ export default function BillDetailView() {
         }
 
         .nf-col-item {
-          width: 38%;
+          width: 32%;
           text-align: left;
           word-break: break-word;
         }
 
         .nf-col-qty {
-          width: 15%;
+          width: 20%;
           text-align: center;
         }
 
         .nf-col-rate {
-          width: 22%;
+          width: 24%;
           text-align: right;
         }
 
         .nf-col-total {
-          width: 25%;
+          width: 24%;
           text-align: right;
         }
 
@@ -559,6 +564,11 @@ export default function BillDetailView() {
           font-size: 9px;
           margin-top: 2px;
         }
+
+        .nf-cell-number { display: block; }
+        .nf-cell-unit { display: block; margin-top: 2px; color: #475569; font-size: 9px; }
+        .nf-receipt-currency { margin-top: 8px; text-align: right; font-size: 9px; color: #475569; }
+        .nf-chip { overflow-wrap: anywhere; }
 
         .nf-summary-box {
           width: 64%;
@@ -709,53 +719,9 @@ export default function BillDetailView() {
       `}</style>
 
       <div className="nf-bill-page">
-        <div className="nf-screen-toolbar">
-          <div className="nf-screen-toolbar-inner">
-            <div className="nf-toolbar-left">
-              <button className="nf-back-btn" onClick={() => navigate("/bills")}>
-                <ArrowLeft size={17} />
-                Back to Bills
-              </button>
-              <div className="nf-toolbar-copy">
-                <div className="nf-toolbar-kicker">Bill Preview</div>
-                <h1 className="text-2xl font-bold tracking-tight text-slate-950">Bill Details</h1>
-                <p className="mt-1 text-sm text-slate-500">Review bill information and print the saved receipt.</p>
-                <div className="nf-status-pill mt-3">
-                  <span className="nf-status-dot" />
-                  {bill.payment_status || "unpaid"}
-                </div>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-            <button className="nf-action-btn nf-action-btn-primary" onClick={handlePrint}>
-              <Printer size={16} />
-              Print Receipt
-            </button>
-            <button className="nf-action-btn" onClick={handleUpdateBill}>
-              <Edit size={16} />
-              Update
-            </button>
-            <button
-              className="nf-action-btn nf-action-btn-danger"
-              onClick={handleDeleteBill}
-              disabled={deleteLoading}
-            >
-              {deleteLoading ? (
-                <>
-                  <span className="inline-block h-4 w-4 animate-spin rounded-full border-b-2 border-white" />
-                  Deleting...
-                </>
-              ) : (
-                <>
-                  <Trash2 size={16} />
-                  Delete
-                </>
-              )}
-            </button>
-            </div>
-          </div>
-        </div>
+        <div className="nf-screen-toolbar"><CompactPageHeader title="Bill details" subtitle={bill.invoice_number}>
+          <span className="status-badge">{bill.payment_status || "unpaid"}</span><button type="button" className="secondary-btn" onClick={() => navigate("/bills")}><ArrowLeft size={14} />Back</button><button type="button" className="primary-btn" onClick={handlePrint}><Printer size={14} />Print receipt</button><button type="button" className="secondary-btn" onClick={handleUpdateBill}><Edit size={14} />Update</button><button type="button" className="danger-btn" disabled={deleteLoading} onClick={handleDeleteBill}><Trash2 size={14} />{deleteLoading ? "Deleting..." : "Delete"}</button>
+        </CompactPageHeader></div>
 
         <div className="nf-preview-shell">
           <div className="nf-receipt-stage nf-print-area">
@@ -798,6 +764,7 @@ export default function BillDetailView() {
                 ) : null}
               </div>
 
+              <div className="nf-receipt-currency">All amounts in PKR</div>
               <table className="nf-items-table">
                 <thead>
                   <tr>
@@ -809,16 +776,23 @@ export default function BillDetailView() {
                 </thead>
                 <tbody>
                   {bill.sale_items?.length ? (
-                    bill.sale_items.map((item) => (
+                    bill.sale_items.map((item) => {
+                      const quantity = quantityParts(item.base_quantity ?? item.quantity, item.base_quantity != null ? item.base_unit : item.selected_unit);
+                      return (
                       <tr key={item.id}>
                         <td className="nf-col-item">
                           <span className="nf-item-name">{item.item_name}</span>
+                          {item.sku && <span className="nf-item-sub">{item.sku}</span>}
                         </td>
-                        <td className="nf-col-qty">{toNumber(item.quantity).toFixed(2)}</td>
-                        <td className="nf-col-rate">{formatAmount(item.unit_price)}</td>
+                        <td className="nf-col-qty" title={`${quantity.exactValue} ${quantity.unit}`}>
+                          <span className="nf-cell-number">{quantity.value}</span><span className="nf-cell-unit">{quantity.unit}</span>
+                        </td>
+                        <td className="nf-col-rate" title={`${item.unit_price}/${item.pricing_unit}`}>
+                          <span className="nf-cell-number">{formatRate(item.unit_price, null, { currency: false })}</span><span className="nf-cell-unit">/ {item.pricing_unit}</span>
+                        </td>
                         <td className="nf-col-total">{formatAmount(item.line_total)}</td>
                       </tr>
-                    ))
+                    ); })
                   ) : (
                     <tr>
                       <td colSpan="4" className="py-3 text-center">
@@ -840,7 +814,7 @@ export default function BillDetailView() {
 
               <div className="nf-totals-strip">
                 <div className="nf-chip">Items: {bill.sale_items?.length || 0}</div>
-                <div className="nf-chip">Qty: {formatAmount(totalQty)}</div>
+                <div className="nf-chip">Qty: {totalQty}</div>
               </div>
 
               <BarcodeBlock />

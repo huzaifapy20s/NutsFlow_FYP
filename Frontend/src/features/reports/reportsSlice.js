@@ -10,10 +10,10 @@ export const fetchProfitLoss = createAsyncThunk("reports/fetchProfitLoss", async
   }
 });
 
-export const fetchSalesReport = createAsyncThunk("reports/fetchSalesReport", async (_, { getState, rejectWithValue }) => {
+export const fetchSalesReport = createAsyncThunk("reports/fetchSalesReport", async (filters, { getState, rejectWithValue }) => {
   try {
     const period = getState().reports.salesPeriod;
-    const response = await axiosClient.get(`/api/reports/sales?period=${period}`);
+    const response = await axiosClient.get("/api/reports/sales", { params: { period, ...(filters || {}) } });
     return response.data.data;
   } catch (error) {
     return rejectWithValue(error.response?.data?.message || "Failed to fetch sales report.");
@@ -38,9 +38,9 @@ export const fetchRecentBills = createAsyncThunk("reports/fetchRecentBills", asy
   }
 });
 
-export const fetchBestSelling = createAsyncThunk("reports/fetchBestSelling", async (limit = 20, { rejectWithValue }) => {
+export const fetchBestSelling = createAsyncThunk("reports/fetchBestSelling", async (options = 20, { rejectWithValue }) => {
   try {
-    const response = await axiosClient.get(`/api/reports/best-selling?limit=${limit}`);
+    const response = await axiosClient.get("/api/reports/best-selling", { params: typeof options === "object" ? { limit: options.limit || 20, ...(options.filters || {}) } : { limit: options } });
     return response.data.data;
   } catch (error) {
     return rejectWithValue(error.response?.data?.message || "Failed to fetch best-selling products.");
@@ -78,6 +78,7 @@ const reportsSlice = createSlice({
     builder
       .addCase(fetchProfitLoss.pending, (state) => {
         state.loading = true;
+        state.error = null;
       })
       .addCase(fetchProfitLoss.fulfilled, (state, action) => {
         state.loading = false;

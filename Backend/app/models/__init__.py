@@ -26,6 +26,7 @@ from app.models.user_session import UserSession
 from app.models.token_blocklist import TokenBlocklist
 from app.models.customer import Customer
 from app.models.supplier import Supplier
+from app.models.catalog import Category, ParentProduct, ProductVariety, QualityGrade, SkuIdentifier, SkuChange
 from app.models.item import Item
 from app.models.stock_movement import StockMovement
 from app.models.purchase import Purchase
@@ -64,7 +65,7 @@ __all__ = [
     "TokenBlocklist",
     "Customer",
     "Supplier",
-    "Item",
+    "Item", "Category", "ParentProduct", "ProductVariety", "QualityGrade", "SkuIdentifier", "SkuChange",
     "StockMovement",
     "Purchase",
     "PurchaseItem",

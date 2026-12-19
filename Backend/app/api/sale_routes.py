@@ -1,9 +1,10 @@
 from flask import Blueprint, request
 from flask_jwt_extended import get_jwt_identity, jwt_required
 
-from app.models import Sale
+from app.models import Sale, db
 from app.services.sale_service import SaleService
 from app.utils.api_response import error_response, success_response
+from app.services.listing_service import listing_response
 
 sale_bp = Blueprint("sale_bp", __name__)
 
@@ -15,16 +16,20 @@ def create_sale():
         result = SaleService.create_sale(request.get_json() or {}, int(get_jwt_identity()))
         return success_response(result, "Sale created successfully.", 201)
     except ValueError as exc:
+        db.session.rollback()
         return error_response(str(exc), 400)
     except LookupError as exc:
+        db.session.rollback()
         return error_response(str(exc), 404)
     except Exception:
+        db.session.rollback()
         return error_response("Failed to create sale.", 500)
 
 
 @sale_bp.get("")
 @jwt_required()
 def list_sales():
+    if request.args.get("lookup") != "true": return listing_response("sales")
     sales = Sale.query.order_by(Sale.created_at.asc(), Sale.id.asc()).all()
     return success_response(
         [
@@ -62,10 +67,13 @@ def delete_sale(sale_id: int):
         result = SaleService.delete_sale(sale_id, int(get_jwt_identity()))
         return success_response(result, "Sale deleted successfully.")
     except ValueError as exc:
+        db.session.rollback()
         return error_response(str(exc), 400)
     except LookupError as exc:
+        db.session.rollback()
         return error_response(str(exc), 404)
     except Exception:
+        db.session.rollback()
         return error_response("Failed to delete sale.", 500)
 
 
@@ -76,8 +84,11 @@ def update_sale(sale_id: int):
         result = SaleService.update_sale(sale_id, request.get_json() or {}, int(get_jwt_identity()))
         return success_response(result, "Sale updated successfully.")
     except ValueError as exc:
+        db.session.rollback()
         return error_response(str(exc), 400)
     except LookupError as exc:
+        db.session.rollback()
         return error_response(str(exc), 404)
     except Exception:
+        db.session.rollback()
         return error_response("Failed to update sale.", 500)

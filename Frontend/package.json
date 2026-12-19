@@ -7,6 +7,8 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "eslint .",
+    "test": "node --test --test-isolation=none src/utils/uom.test.js src/utils/catalog.test.js",
+    "test:ui": "node scripts/ui-review.cjs after",
     "preview": "vite preview"
   },
   "dependencies": {

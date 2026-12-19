@@ -1,13 +1,14 @@
 from flask import jsonify
 
 
-def success_response(data=None, message="", status_code=200):
+def success_response(data=None, message="", status_code=200, **metadata):
     return (
         jsonify(
             {
                 "status": "success",
                 "data": data if data is not None else {},
                 "message": message,
+                **metadata,
             }
         ),
         status_code,

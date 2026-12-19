@@ -5,6 +5,7 @@ from app.models import Customer, FinancialAccount, ChartOfAccount, db
 from app.models.enums import FinancialAccountType
 from app.utils.api_response import error_response, success_response
 from app.utils.validators import parse_decimal, require_fields, validate_email, validate_phone
+from app.services.listing_service import listing_response
 
 customer_bp = Blueprint("customer_bp", __name__)
 
@@ -12,6 +13,7 @@ customer_bp = Blueprint("customer_bp", __name__)
 @customer_bp.get("")
 @jwt_required()
 def list_customers():
+    if request.args.get("lookup") != "true": return listing_response("customers")
     customers = (
         Customer.query.filter_by(is_active=True)
         .order_by(Customer.created_at.asc(), Customer.id.asc())

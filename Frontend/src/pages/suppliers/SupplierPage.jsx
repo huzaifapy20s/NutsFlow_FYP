@@ -1,5 +1,13 @@
+import ModalFrame from "../../components/common/ModalFrame";
+import useServerList from "../../hooks/useServerList";
+import SearchToolbar from "../../components/common/SearchToolbar";
+import Pagination from "../../components/common/Pagination";
+import ListFeedback from "../../components/common/ListFeedback";
+import ResponsiveTable from "../../components/common/ResponsiveTable";
+import CompactPageHeader from "../../components/common/CompactPageHeader";
+import CompactStatsCard from "../../components/common/CompactStatsCard";
 import ActionMenu from "../../components/ActionMenu";
-import { useEffect, useMemo, useState, useRef } from "react";
+import { useEffect, useState, useRef } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import {
   AlertCircle,
@@ -24,7 +32,6 @@ import {
   createSupplier,
   deleteSupplier,
   editSupplier,
-  fetchSuppliers,
   resetSupplierDraft,
   restoreSupplier,
   setSupplierDraftField,
@@ -35,26 +42,7 @@ import { formatCurrency } from "../../utils/formatters";
 
 const accentColor = "#ffcf83";
 
-function SupplierMetric({ title, value, helper, icon: Icon, accent = false }) {
-  return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-md">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">{title}</p>
-          <p className="mt-3 text-2xl font-bold tracking-tight text-slate-950">{value}</p>
-          {helper ? <p className="mt-2 text-sm leading-5 text-slate-500">{helper}</p> : null}
-        </div>
-        <div
-          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border ${
-            accent ? "border-[#ffcf83] bg-[#ffcf83]/30 text-slate-950" : "border-slate-200 bg-slate-50 text-slate-700"
-          }`}
-        >
-          <Icon size={20} strokeWidth={2} />
-        </div>
-      </div>
-    </div>
-  );
-}
+const SupplierMetric = CompactStatsCard;
 
 function DetailBlock({ label, value, wide = false }) {
   return (
@@ -67,7 +55,7 @@ function DetailBlock({ label, value, wide = false }) {
 
 export default function SupplierPage() {
   const dispatch = useDispatch();
-  const { list, draft, editingId, submitting, error } = useSelector((state) => state.suppliers);
+  const { draft, editingId, submitting, error } = useSelector((state) => state.suppliers);
   const [activeActionItem, setActiveActionItem] = useState(null);
   const [selectedSupplier, setSelectedSupplier] = useState(null);
   const [isSupplierModalOpen, setIsSupplierModalOpen] = useState(false);
@@ -76,45 +64,13 @@ export default function SupplierPage() {
   const [searchTerm, setSearchTerm] = useState("");
   const undoTimerRef = useRef(null);
 
-  const suppliers = Array.isArray(list) ? list : [];
-  const normalizedSearch = searchTerm.trim().toLowerCase();
-  const filteredSuppliers = useMemo(() => {
-    if (!normalizedSearch) return suppliers;
+  const [sort, setSort] = useState("id:asc");
+  const listing = useServerList("/api/suppliers", { search: searchTerm, sort_by: sort.split(":")[0], sort_order: sort.split(":")[1] });
+  const suppliers = listing.rows;
+  const filteredSuppliers = suppliers;
 
-    return suppliers.filter((supplier) => {
-      const searchableText = [
-        supplier.id,
-        supplier.supplier_name,
-        supplier.contact_person,
-        supplier.phone,
-        supplier.email,
-        supplier.address,
-        supplier.opening_balance,
-      ]
-        .filter((value) => value !== null && value !== undefined)
-        .join(" ")
-        .toLowerCase();
 
-      return searchableText.includes(normalizedSearch);
-    });
-  }, [suppliers, normalizedSearch]);
-  const filteredSupplierPayable = filteredSuppliers.reduce(
-    (sum, supplier) => sum + Number(supplier.opening_balance || 0),
-    0,
-  );
-
-  const supplierStats = useMemo(() => {
-    const totalPayable = suppliers.reduce((sum, supplier) => sum + Number(supplier.opening_balance || 0), 0);
-    const suppliersWithPayable = suppliers.filter((supplier) => Number(supplier.opening_balance || 0) > 0).length;
-    const suppliersWithEmail = suppliers.filter((supplier) => supplier.email).length;
-
-    return {
-      totalSuppliers: suppliers.length,
-      suppliersWithPayable,
-      suppliersWithEmail,
-      totalPayable,
-    };
-  }, [suppliers]);
+  const supplierStats = { totalSuppliers: listing.summary.records || 0, suppliersWithPayable: listing.summary.with_balance || 0, suppliersWithEmail: listing.summary.with_email || 0, totalPayable: Number(listing.summary.balance || 0) };
 
   const clearUndo = () => {
     if (undoTimerRef.current) {
@@ -124,12 +80,7 @@ export default function SupplierPage() {
     setUndoItemId(null);
   };
 
-  useEffect(() => {
-    dispatch(fetchSuppliers());
-    return () => {
-      clearUndo();
-    };
-  }, [dispatch]);
+  useEffect(() => () => clearTimeout(undoTimerRef.current), []);
 
   const validate = () => {
     const newErrors = {};
@@ -179,7 +130,7 @@ export default function SupplierPage() {
     if (editingId) {
       const resultAction = await dispatch(updateSupplier());
       if (updateSupplier.fulfilled.match(resultAction)) {
-        dispatch(fetchSuppliers());
+        listing.reload();
         dispatch(fetchSupplierAccounts());
         setIsSupplierModalOpen(false);
         setErrors({});
@@ -188,7 +139,7 @@ export default function SupplierPage() {
     } else {
       const resultAction = await dispatch(createSupplier());
       if (createSupplier.fulfilled.match(resultAction)) {
-        dispatch(fetchSuppliers());
+        listing.reload();
         dispatch(fetchSupplierAccounts());
         setIsSupplierModalOpen(false);
         setErrors({});
@@ -232,7 +183,7 @@ export default function SupplierPage() {
 
     const resultAction = await dispatch(deleteSupplier(supplier.id));
     if (deleteSupplier.fulfilled.match(resultAction)) {
-      dispatch(fetchSuppliers());
+      listing.reload();
       dispatch(fetchSupplierAccounts());
       if (activeActionItem === supplier.id) {
         setActiveActionItem(null);
@@ -257,7 +208,7 @@ export default function SupplierPage() {
     clearUndo();
 
     if (restoreSupplier.fulfilled.match(resultAction)) {
-      dispatch(fetchSuppliers());
+      listing.reload();
       dispatch(fetchSupplierAccounts());
     }
   };
@@ -281,39 +232,9 @@ export default function SupplierPage() {
 
   return (
     <div className="space-y-6">
-      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <div className="h-1.5 w-full" style={{ backgroundColor: accentColor }} />
-        <div className="flex flex-col gap-5 p-6 lg:flex-row lg:items-center lg:justify-between">
-          <div>
-            <div className="mb-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">
-              <span className="h-2 w-2 rounded-full" style={{ backgroundColor: accentColor }} />
-              Supplier Management
-            </div>
-            <h1 className="text-3xl font-bold tracking-tight text-slate-950">Suppliers</h1>
-            <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">
-              Manage supplier master data, contact persons, and opening balances for purchase and payable workflows.
-            </p>
-          </div>
+      <CompactPageHeader title="Suppliers" subtitle="Contacts and payables" />
 
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-stretch">
-            <button
-              type="button"
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-slate-950 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:-translate-y-0.5 hover:bg-slate-800 hover:shadow-md"
-              onClick={handleOpenCreateModal}
-            >
-              <Plus size={17} className="text-[#ffcf83]" />
-              Create Supplier
-            </button>
-            <div className="rounded-2xl border border-slate-200 bg-slate-950 px-5 py-4 text-white shadow-sm sm:min-w-[260px]">
-              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-400">Supplier Payable Due</p>
-              <p className="mt-2 text-2xl font-bold text-[#ffcf83]">{formatCurrency(supplierStats.totalPayable)}</p>
-              <p className="mt-1 text-sm text-slate-400">Total current balance across supplier records</p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <section className="stats-grid">
         <SupplierMetric title="Total Suppliers" value={supplierStats.totalSuppliers} helper="Registered supplier records" icon={Truck} accent />
         <SupplierMetric title="Payable Due" value={formatCurrency(supplierStats.totalPayable)} helper="Total supplier balance" icon={BadgeDollarSign} />
         <SupplierMetric title="With Payable" value={supplierStats.suppliersWithPayable} helper="Suppliers with pending amount" icon={AlertCircle} accent />
@@ -351,75 +272,21 @@ export default function SupplierPage() {
       ) : null}
 
       <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <div className="border-b border-slate-200 bg-white px-5 py-4">
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-400">Supplier Master</p>
-              <h2 className="mt-1 text-lg font-semibold text-slate-950">Supplier Directory</h2>
-              <p className="mt-1 text-sm text-slate-500">Clean supplier list with ID, contact details, address, and payable balance.</p>
-            </div>
-            <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:justify-end">
-              <div className="relative w-full sm:w-80">
-                <Search
-                  size={16}
-                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
-                />
-                <input
-                  type="search"
-                  value={searchTerm}
-                  onChange={(event) => {
-                    setSearchTerm(event.target.value);
-                    setActiveActionItem(null);
-                  }}
-                  placeholder="Search supplier, contact, phone..."
-                  className="no-native-search-clear h-10 rounded-lg border-slate-200 bg-slate-50 pl-9 pr-10 text-sm font-medium"
-                />
-                {searchTerm ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSearchTerm("");
-                      setActiveActionItem(null);
-                    }}
-                    aria-label="Clear supplier search"
-                    className="absolute right-2 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 hover:bg-white hover:text-slate-700"
-                  >
-                    <X size={14} />
-                  </button>
-                ) : null}
-              </div>
-              <div className="flex w-fit items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-semibold text-slate-700">
-                <span className="h-2 w-2 rounded-full" style={{ backgroundColor: accentColor }} />
-                {filteredSuppliers.length}
-                {normalizedSearch ? ` of ${supplierStats.totalSuppliers}` : ""} records
-              </div>
-              <div className="flex w-fit items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700">
-                <BadgeDollarSign size={15} className="text-slate-500" />
-                {formatCurrency(filteredSupplierPayable)} due
-              </div>
-              <button
-                type="button"
-                className="inline-flex items-center gap-2 rounded-lg border border-slate-900 bg-slate-950 px-3 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800"
-                onClick={handleOpenCreateModal}
-              >
-                <Plus size={15} className="text-[#ffcf83]" />
-                Add Supplier
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {filteredSuppliers.length ? (
-          <div className="overflow-x-auto">
-            <table className="min-w-full text-left text-sm">
+        <SearchToolbar value={searchTerm} onChange={value => { setSearchTerm(value); setActiveActionItem(null); }} placeholder="Search suppliers, phone, email..." count={listing.pagination?.total_records} sort={sort} onSort={setSort} sortOptions={[["id:asc","Record order"],["name:asc","Name A-Z"],["balance:desc","Highest balance"]]}>
+          <button type="button" className="primary-btn" onClick={handleOpenCreateModal}><Plus size={14} />Add Supplier</button>
+        </SearchToolbar>
+        <ListFeedback list={listing} />
+        {listing.error || (listing.loading && !filteredSuppliers.length) ? null : filteredSuppliers.length ? (
+          <div className="">
+            <ResponsiveTable><table className="person-table">
               <thead className="border-b border-slate-200 bg-slate-50/80 text-xs uppercase tracking-[0.12em] text-slate-500">
                 <tr>
                   <th className="w-[82px] px-5 py-3 font-semibold">No.</th>
                   <th className="w-[120px] px-5 py-3 font-semibold">Supplier ID</th>
-                  <th className="min-w-[260px] px-5 py-3 font-semibold">Supplier</th>
-                  <th className="min-w-[210px] px-5 py-3 font-semibold">Contact Person</th>
-                  <th className="min-w-[150px] px-5 py-3 font-semibold">Phone</th>
-                  <th className="min-w-[170px] px-5 py-3 text-right font-semibold">Opening Balance</th>
+                  <th className="px-5 py-3 font-semibold">Supplier</th>
+                  <th className="px-5 py-3 font-semibold">Contact Person</th>
+                  <th className="px-5 py-3 font-semibold">Phone</th>
+                  <th className="px-5 py-3 text-right font-semibold">Opening Balance</th>
                   <th className="w-[130px] px-5 py-3 text-right font-semibold">Actions</th>
                 </tr>
               </thead>
@@ -431,7 +298,7 @@ export default function SupplierPage() {
                     <tr key={supplier.id || index} className="group transition hover:bg-[#ffcf83]/[0.08]">
                       <td className="px-5 py-4 align-middle">
                         <span className="inline-flex h-8 min-w-8 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs font-bold tabular-nums text-slate-600 group-hover:border-[#ffcf83]/70 group-hover:bg-white">
-                          #{index + 1}
+                          #{listing.offset + index + 1}
                         </span>
                       </td>
                       <td className="px-5 py-4 align-middle">
@@ -440,10 +307,10 @@ export default function SupplierPage() {
                         </span>
                       </td>
                       <td className="px-5 py-4 align-middle">
-                        <div className="min-w-[250px]">
+                        <div className="">
                           <button
                             type="button"
-                            className="text-left font-semibold text-slate-950 transition hover:text-slate-700"
+                            className="cell-name text-left font-semibold text-slate-950" title={supplier.supplier_name}
                             onClick={() => handleView(supplier)}
                           >
                             {supplier.supplier_name}
@@ -455,7 +322,7 @@ export default function SupplierPage() {
                         </div>
                       </td>
                       <td className="px-5 py-4 align-middle">
-                        <div className="min-w-[190px]">
+                        <div className="">
                           <div className="flex items-center gap-2 font-semibold text-slate-800">
                             <UserRound size={14} className="shrink-0 text-slate-400" />
                             <span className="truncate">{supplier.contact_person || "-"}</span>
@@ -467,18 +334,14 @@ export default function SupplierPage() {
                         </div>
                       </td>
                       <td className="px-5 py-4 align-middle">
-                        <div className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-medium text-slate-700">
+                        <div className="contact-cell">
                           <Phone size={14} className="text-slate-400" />
                           <span className="tabular-nums">{supplier.phone || "-"}</span>
                         </div>
                       </td>
                       <td className="px-5 py-4 text-right align-middle">
                         <div
-                          className={`ml-auto inline-flex min-w-[130px] flex-col rounded-xl border px-3 py-2 text-right ${
-                            hasPayable
-                              ? "border-[#ffcf83]/70 bg-[#ffcf83]/20 text-slate-950"
-                              : "border-slate-200 bg-slate-50 text-slate-700"
-                          }`}
+                          className="balance-cell"
                         >
                           <span className="font-semibold tabular-nums">{formatCurrency(supplier.opening_balance)}</span>
                           <span className="mt-0.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">
@@ -544,7 +407,7 @@ export default function SupplierPage() {
                   );
                 })}
               </tbody>
-            </table>
+            </table></ResponsiveTable>
           </div>
         ) : (
           <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
@@ -571,22 +434,14 @@ export default function SupplierPage() {
                 <X size={16} />
                 Clear Search
               </button>
-            ) : (
-              <button
-                type="button"
-                className="mt-5 inline-flex items-center gap-2 rounded-xl bg-slate-950 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800"
-                onClick={handleOpenCreateModal}
-              >
-                <Plus size={16} className="text-[#ffcf83]" />
-                Add Supplier
-              </button>
-            )}
+            ) : null}
           </div>
         )}
+      <Pagination pagination={listing.pagination} onPageChange={listing.setPage} loading={listing.loading} />
       </section>
 
       {isSupplierModalOpen ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
+        <ModalFrame label="Add or edit supplier" onClose={handleCloseSupplierModal}>
           <div className="max-h-[92vh] w-full max-w-2xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
             <div className="h-1.5 w-full" style={{ backgroundColor: accentColor }} />
             <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-6 py-5">
@@ -625,9 +480,11 @@ export default function SupplierPage() {
                 <div className="grid gap-4 sm:grid-cols-2">
                   {inputFields.map(([field, label, type, placeholder]) => (
                     <div key={field} className={type === "textarea" ? "sm:col-span-2" : ""}>
-                      <label className="label">{label}</label>
+                      <label className="label" htmlFor={`supplier-${field}`}>{label}</label>
                       {type === "textarea" ? (
                         <textarea
+                          id={`supplier-${field}`}
+                          aria-invalid={Boolean(errors[field])}
                           value={draft[field] ?? ""}
                           onChange={(e) => handleFieldChange(field, e.target.value)}
                           placeholder={placeholder}
@@ -640,6 +497,8 @@ export default function SupplierPage() {
                         />
                       ) : (
                         <input
+                          id={`supplier-${field}`}
+                          aria-invalid={Boolean(errors[field])}
                           type={type}
                           step={type === "number" ? "0.01" : undefined}
                           min={type === "number" ? "0" : undefined}
@@ -678,11 +537,11 @@ export default function SupplierPage() {
               </form>
             </div>
           </div>
-        </div>
+        </ModalFrame>
       ) : null}
 
       {selectedSupplier ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
+        <ModalFrame label="Supplier details" onClose={handleCloseView}>
           <div className="w-full max-w-2xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
             <div className="h-1.5 w-full" style={{ backgroundColor: accentColor }} />
             <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-6 py-5">
@@ -712,7 +571,7 @@ export default function SupplierPage() {
               <DetailBlock label="Address" value={selectedSupplier.address || "-"} wide />
             </div>
           </div>
-        </div>
+        </ModalFrame>
       ) : null}
     </div>
   );

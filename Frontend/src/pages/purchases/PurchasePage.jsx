@@ -1,5 +1,16 @@
+import ModalFrame from "../../components/common/ModalFrame";
+import useServerList from "../../hooks/useServerList";
+import SearchToolbar from "../../components/common/SearchToolbar";
+import Pagination from "../../components/common/Pagination";
+import ListFeedback from "../../components/common/ListFeedback";
+import ResponsiveTable from "../../components/common/ResponsiveTable";
+import CompactPageHeader from "../../components/common/CompactPageHeader";
+import CompactStatsCard from "../../components/common/CompactStatsCard";
+import VariantForm from "../../components/VariantForm";
+import VariantPicker from "../../components/VariantPicker";
+import { calculateLine, sumMoney, invoiceTotals, stockDisplay } from "../../utils/uom";
 import ActionMenu from "../../components/ActionMenu";
-import { useEffect, useMemo, useState, useRef } from "react";
+import { useEffect, useState, useRef } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import axiosClient from "../../api/axiosClient";
 import {
@@ -22,7 +33,6 @@ import {
   addPurchaseLine,
   clearDeletedPurchase,
   deletePurchase,
-  fetchPurchases,
   removePurchaseLine,
   resetPurchaseDraft,
   restorePurchase,
@@ -35,31 +45,12 @@ import {
 import { fetchSuppliers } from "../../features/suppliers/suppliersSlice";
 import { fetchItems } from "../../features/items/itemsSlice";
 import { fetchChartOfAccounts, fetchFinancialAccounts, fetchSupplierAccounts } from "../../features/accounts/accountsSlice";
-import { formatCurrency, formatDate } from "../../utils/formatters";
+import { formatCurrency, formatDate, formatRate, formatInputDecimal } from "../../utils/formatters";
 
 const accentColor = "#ffcf83";
 const invoiceYearSuffix = String(new Date().getFullYear()).slice(-2);
 
-function PurchaseMetric({ title, value, helper, icon: Icon, accent = false }) {
-  return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-md">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">{title}</p>
-          <p className="mt-3 text-2xl font-bold tracking-tight text-slate-950">{value}</p>
-          {helper ? <p className="mt-2 text-sm leading-5 text-slate-500">{helper}</p> : null}
-        </div>
-        <div
-          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border ${
-            accent ? "border-[#ffcf83] bg-[#ffcf83]/30 text-slate-950" : "border-slate-200 bg-slate-50 text-slate-700"
-          }`}
-        >
-          <Icon size={20} strokeWidth={2} />
-        </div>
-      </div>
-    </div>
-  );
-}
+const PurchaseMetric = CompactStatsCard;
 
 function DetailBlock({ label, value, wide = false }) {
   return (
@@ -88,7 +79,7 @@ function PurchaseStatus({ due }) {
 
 export default function PurchasePage() {
   const dispatch = useDispatch();
-  const { draft, list, submitting, error, deletedPurchase } = useSelector((state) => state.purchases);
+  const { draft, submitting, error, deletedPurchase } = useSelector((state) => state.purchases);
   const { list: suppliers } = useSelector((state) => state.suppliers);
   const { list: items } = useSelector((state) => state.items);
   const { financialAccounts, chartAccounts } = useSelector((state) => state.accounts);
@@ -104,8 +95,20 @@ export default function PurchasePage() {
   });
   const supplierOptions = Array.isArray(suppliers) ? suppliers : [];
   const itemOptions = Array.isArray(items) ? items : [];
-  const purchases = Array.isArray(list) ? list : [];
   const purchaseLines = Array.isArray(draft.purchase_items) ? draft.purchase_items : [];
+  const admin = useSelector(state => state.auth.user?.role) === "admin";
+  const [creatingForLine, setCreatingForLine] = useState(null);
+  const selectVariant = (index, item) => {
+    for (const [field, value] of Object.entries({ item_id: String(item.id), selected_unit: item.default_purchase_unit,
+      pricing_unit: item.purchase_pricing_unit, unit_cost: formatInputDecimal(item.purchase_price || "0"), actual_measured_quantity: "" })) {
+      dispatch(updatePurchaseLine({ index, field, value }));
+    }
+  };
+  const variantCreated = async item => {
+    await dispatch(fetchItems());
+    if (item.is_sellable !== false) selectVariant(creatingForLine, item);
+    setCreatingForLine(null);
+  };
   const [selectedPurchase, setSelectedPurchase] = useState(null);
   const [activeActionPurchase, setActiveActionPurchase] = useState(null);
   const [loadingPurchaseId, setLoadingPurchaseId] = useState(null);
@@ -124,58 +127,24 @@ export default function PurchasePage() {
   }, [isPurchaseModalOpen]);
   const undoTimerRef = useRef(null);
 
-  const normalizedSearch = searchTerm.trim().toLowerCase();
-  const filteredPurchases = useMemo(() => {
-    if (!normalizedSearch) return purchases;
+  const [sort, setSort] = useState("id:asc");
+  const [listingFilters, setListingFilters] = useState({});
+  const listing = useServerList("/api/purchases", { ...listingFilters, search: searchTerm, sort_by: sort.split(":")[0], sort_order: sort.split(":")[1] });
+  const purchases = listing.rows;
+  const filteredPurchases = listing.rows;
 
-    return purchases.filter((purchase) => {
-      const formattedDate = formatDate(purchase.purchase_date);
-      const searchableText = [
-        purchase.id,
-        purchase.invoice_number,
-        purchase.supplier_name,
-        purchase.purchase_date,
-        formattedDate,
-        purchase.total_amount,
-        purchase.paid_amount,
-        purchase.balance_due,
-        purchase.payment_status,
-        Number(purchase.balance_due || 0) > 0 ? "due" : "paid clear",
-      ]
-        .filter((value) => value !== null && value !== undefined)
-        .join(" ")
-        .toLowerCase();
+  const purchaseStats = { totalPurchases: listing.summary.records || 0, totalAmount: Number(listing.summary.total_amount || 0), totalDue: Number(listing.summary.balance_due || 0), paidAmount: Number(listing.summary.paid_amount || 0), purchasesWithDue: listing.summary.with_due || 0 };
 
-      return searchableText.includes(normalizedSearch);
-    });
-  }, [purchases, normalizedSearch]);
-  const filteredPurchaseDue = filteredPurchases.reduce(
-    (sum, purchase) => sum + Number(purchase.balance_due || 0),
-    0,
-  );
-
-  const purchaseStats = useMemo(() => {
-    const totalAmount = purchases.reduce((sum, purchase) => sum + Number(purchase.total_amount || 0), 0);
-    const totalDue = purchases.reduce((sum, purchase) => sum + Number(purchase.balance_due || 0), 0);
-    const purchasesWithDue = purchases.filter((purchase) => Number(purchase.balance_due || 0) > 0).length;
-    const paidAmount = totalAmount - totalDue;
-
-    return {
-      totalPurchases: purchases.length,
-      totalAmount,
-      totalDue,
-      paidAmount,
-      purchasesWithDue,
-    };
-  }, [purchases]);
-
-  const draftSubtotal = purchaseLines.reduce((sum, row) => {
-    const quantity = parseFloat(row.quantity) || 0;
-    const unitCost = parseFloat(row.unit_cost) || 0;
-    return sum + quantity * unitCost;
-  }, 0);
+  const purchaseCalculation = row => {
+    const item = itemOptions.find(item => String(item.id) === String(row.item_id));
+    return item ? calculateLine(item, row, true) : { line_total: "0.00", error: "Select an item." };
+  };
+  const draftSubtotal = Number(sumMoney(purchaseLines.map(row => purchaseCalculation(row).line_total)));
   const draftPaidAmount = parseFloat(draft.paid_amount) || 0;
-  const draftTotal = Math.max(draftSubtotal - (Number(draft.discount_amount) || 0) + (Number(draft.tax_amount) || 0), 0);
+  let draftTotal = 0;
+  let totalsError = "";
+  try { draftTotal = Number(invoiceTotals(String(draftSubtotal), { discount: draft.discount_amount, tax: draft.tax_amount }).total); }
+  catch (error) { totalsError = error.message; }
   const draftBalanceDue = Math.max(draftTotal - draftPaidAmount, 0);
 
   const clearUndo = () => {
@@ -187,15 +156,10 @@ export default function PurchasePage() {
   };
 
   useEffect(() => {
-    dispatch(fetchPurchases());
-    dispatch(fetchSuppliers());
-    dispatch(fetchItems());
-    dispatch(fetchFinancialAccounts());
-    dispatch(fetchChartOfAccounts());
-    return () => {
-      clearUndo();
-    };
-  }, [dispatch]);
+    if (!isPurchaseModalOpen) return;
+    dispatch(fetchSuppliers()); dispatch(fetchItems()); dispatch(fetchFinancialAccounts()); dispatch(fetchChartOfAccounts());
+  }, [dispatch, isPurchaseModalOpen]);
+  useEffect(() => () => { clearTimeout(undoTimerRef.current); dispatch(clearDeletedPurchase()); }, [dispatch]);
 
   const handleOpenCreateModal = () => {
     setPendingPaymentType("");
@@ -220,7 +184,13 @@ export default function PurchasePage() {
   const handleSubmit = async (event) => {
     event.preventDefault();
     setPaymentError("");
-    const payload = { ...draft };
+    if (totalsError) { setPaymentError(totalsError); return; }
+    const invalid = purchaseLines.map(purchaseCalculation).find(line => line.error);
+    if (invalid) { setPaymentError(invalid.error); return; }
+    const payload = { ...draft, purchase_items: purchaseLines.map(row => ({
+      item_id: row.item_id, quantity: row.quantity, selected_unit: row.selected_unit,
+      pricing_unit: row.pricing_unit, unit_cost: row.unit_cost,
+    })) };
     if (draftPaidAmount > 0 && !selectedPaymentAccount) {
       if (!pendingPaymentType) {
         setPaymentError("Select Cash or Bank Account for the paid amount.");
@@ -248,7 +218,7 @@ export default function PurchasePage() {
       : await dispatch(submitPurchase(payload));
 
     if (editingId ? updatePurchase.fulfilled.match(resultAction) : submitPurchase.fulfilled.match(resultAction)) {
-      await dispatch(fetchPurchases());
+      await listing.reload();
       await dispatch(fetchSuppliers());
       dispatch(fetchItems());
       dispatch(fetchFinancialAccounts());
@@ -327,7 +297,7 @@ export default function PurchasePage() {
       }));
 
       if (deletePurchase.fulfilled.match(resultAction)) {
-        await dispatch(fetchPurchases());
+        await listing.reload();
         await dispatch(fetchSuppliers());
         await dispatch(fetchSupplierAccounts());
         dispatch(fetchItems());
@@ -353,7 +323,7 @@ export default function PurchasePage() {
       const resultAction = await dispatch(restorePurchase(deletedPurchase));
 
       if (restorePurchase.fulfilled.match(resultAction)) {
-        await dispatch(fetchPurchases());
+        await listing.reload();
         await dispatch(fetchSuppliers());
         await dispatch(fetchSupplierAccounts());
         dispatch(fetchItems());
@@ -361,7 +331,7 @@ export default function PurchasePage() {
       } else {
         setViewError(resultAction.payload || "Failed to restore purchase.");
       }
-    } catch (error) {
+    } catch {
       setViewError("Error restoring purchase. Please try again.");
     }
   };
@@ -374,43 +344,14 @@ export default function PurchasePage() {
 
   return (
     <div className="space-y-6">
-      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <div className="h-1.5 w-full" style={{ backgroundColor: accentColor }} />
-        <div className="flex flex-col gap-5 p-6 lg:flex-row lg:items-center lg:justify-between">
-          <div>
-            <div className="mb-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">
-              <span className="h-2 w-2 rounded-full" style={{ backgroundColor: accentColor }} />
-              Purchase Management
-            </div>
-            <h1 className="text-3xl font-bold tracking-tight text-slate-950">Purchases</h1>
-            <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">
-              Create supplier purchases and update stock with average cost while keeping payable balances easy to review.
-            </p>
-          </div>
+      <CompactPageHeader title="Purchases" subtitle="Supplier invoices and payments" />
 
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-stretch">
-            <button
-              type="button"
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-slate-950 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:-translate-y-0.5 hover:bg-slate-800 hover:shadow-md"
-              onClick={handleOpenCreateModal}
-            >
-              <Plus size={17} className="text-[#ffcf83]" />
-              Create Purchase
-            </button>
-            <div className="rounded-2xl border border-slate-200 bg-slate-950 px-5 py-4 text-white shadow-sm sm:min-w-[260px]">
-              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-400">Supplier Due Balance</p>
-              <p className="mt-2 text-2xl font-bold text-[#ffcf83]">{formatCurrency(purchaseStats.totalDue)}</p>
-              <p className="mt-1 text-sm text-slate-400">Outstanding amount from purchase records</p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <section className="stats-grid">
         <PurchaseMetric title="Total Purchases" value={purchaseStats.totalPurchases} helper="Recorded purchase bills" icon={Truck} accent />
         <PurchaseMetric title="Purchase Value" value={formatCurrency(purchaseStats.totalAmount)} helper="Total supplier purchases" icon={BadgeDollarSign} />
         <PurchaseMetric title="Paid Amount" value={formatCurrency(purchaseStats.paidAmount)} helper="Estimated paid from records" icon={Building2} accent />
         <PurchaseMetric title="Bills With Due" value={purchaseStats.purchasesWithDue} helper="Purchases with balance due" icon={AlertCircle} />
+        <PurchaseMetric title="Supplier Balance Due" value={formatCurrency(purchaseStats.totalDue)} icon={BadgeDollarSign} />
       </section>
 
       {deletedPurchase ? (
@@ -450,76 +391,23 @@ export default function PurchasePage() {
       ) : null}
 
       <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <div className="border-b border-slate-200 bg-white px-5 py-4">
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-400">Purchase Register</p>
-              <h2 className="mt-1 text-lg font-semibold text-slate-950">Purchase Directory</h2>
-              <p className="mt-1 text-sm text-slate-500">Clean purchase list with invoice, supplier, date, total amount, and due balance.</p>
-            </div>
-            <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:justify-end">
-              <div className="relative w-full sm:w-80">
-                <Search
-                  size={16}
-                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
-                />
-                <input
-                  type="search"
-                  value={searchTerm}
-                  onChange={(event) => {
-                    setSearchTerm(event.target.value);
-                    setActiveActionPurchase(null);
-                  }}
-                  placeholder="Search invoice, supplier, date..."
-                  className="no-native-search-clear h-10 rounded-lg border-slate-200 bg-slate-50 pl-9 pr-10 text-sm font-medium"
-                />
-                {searchTerm ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSearchTerm("");
-                      setActiveActionPurchase(null);
-                    }}
-                    aria-label="Clear purchase search"
-                    className="absolute right-2 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 hover:bg-white hover:text-slate-700"
-                  >
-                    <X size={14} />
-                  </button>
-                ) : null}
-              </div>
-              <div className="flex w-fit items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-semibold text-slate-700">
-                <span className="h-2 w-2 rounded-full" style={{ backgroundColor: accentColor }} />
-                {filteredPurchases.length}
-                {normalizedSearch ? ` of ${purchaseStats.totalPurchases}` : ""} records
-              </div>
-              <div className="flex w-fit items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700">
-                <BadgeDollarSign size={15} className="text-slate-500" />
-                {formatCurrency(filteredPurchaseDue)} due
-              </div>
-              <button
-                type="button"
-                className="inline-flex items-center gap-2 rounded-lg border border-slate-900 bg-slate-950 px-3 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800"
-                onClick={handleOpenCreateModal}
-              >
-                <Plus size={15} className="text-[#ffcf83]" />
-                Add Purchase
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {filteredPurchases.length ? (
-          <div className="overflow-x-auto">
-            <table className="min-w-full text-left text-sm">
+        <SearchToolbar value={searchTerm} onChange={value => { setSearchTerm(value); setActiveActionPurchase(null); }} placeholder="Search invoice, supplier or amount..." count={listing.pagination?.total_records} sort={sort} onSort={setSort} sortOptions={[["id:asc","Record order"],["date:desc","Latest first"],["total_amount:desc","Highest value"]]}>
+          <button type="button" className="primary-btn" onClick={handleOpenCreateModal}><Plus size={14} />New Purchase</button>
+        </SearchToolbar>
+        <div className="filter-bar"><label>From<input type="date" aria-label="Purchases from" value={listingFilters.date_from || ""} onChange={event => setListingFilters(current => ({ ...current, date_from: event.target.value }))} /></label><label>To<input type="date" aria-label="Purchases to" value={listingFilters.date_to || ""} onChange={event => setListingFilters(current => ({ ...current, date_to: event.target.value }))} /></label><select aria-label="Purchase payment status" value={listingFilters.payment_status || ""} onChange={event => setListingFilters(current => ({ ...current, payment_status: event.target.value }))}><option value="">All payment statuses</option><option value="due">With balance due</option><option value="paid">Fully paid</option></select>{Object.values(listingFilters).some(Boolean) && <button type="button" className="clear-filters" onClick={() => setListingFilters({})}>Clear filters</button>}</div>
+        <ListFeedback list={listing} />
+        {listing.error || (listing.loading && !filteredPurchases.length) ? null : filteredPurchases.length ? (
+          <div className="">
+            <ResponsiveTable><table className="min-w-full text-left text-sm">
               <thead className="border-b border-slate-200 bg-slate-50/80 text-xs uppercase tracking-[0.12em] text-slate-500">
                 <tr>
                   <th className="w-[82px] px-5 py-3 font-semibold">No.</th>
                   <th className="w-[130px] px-5 py-3 font-semibold">Purchase ID</th>
-                  <th className="min-w-[180px] px-5 py-3 font-semibold">Invoice</th>
-                  <th className="min-w-[240px] px-5 py-3 font-semibold">Supplier</th>
-                  <th className="min-w-[140px] px-5 py-3 font-semibold">Date</th>
-                  <th className="min-w-[150px] px-5 py-3 text-right font-semibold">Total</th>
-                  <th className="min-w-[160px] px-5 py-3 text-right font-semibold">Due Balance</th>
+                  <th className="px-5 py-3 font-semibold">Invoice</th>
+                  <th className="px-5 py-3 font-semibold">Supplier</th>
+                  <th className="px-5 py-3 font-semibold">Date</th>
+                  <th className="px-5 py-3 text-right font-semibold">Total</th>
+                  <th className="px-5 py-3 text-right font-semibold">Due Balance</th>
                   <th className="w-[130px] px-5 py-3 text-right font-semibold">Actions</th>
                 </tr>
               </thead>
@@ -532,7 +420,7 @@ export default function PurchasePage() {
                     <tr key={purchase.id || index} className="group transition hover:bg-[#ffcf83]/[0.08]">
                       <td className="px-5 py-4 align-middle">
                         <span className="inline-flex h-8 min-w-8 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs font-bold tabular-nums text-slate-600 group-hover:border-[#ffcf83]/70 group-hover:bg-white">
-                          #{index + 1}
+                          #{listing.offset + index + 1}
                         </span>
                       </td>
                       <td className="px-5 py-4 align-middle">
@@ -553,7 +441,7 @@ export default function PurchasePage() {
                         </div>
                       </td>
                       <td className="px-5 py-4 align-middle">
-                        <div className="min-w-[220px]">
+                        <div className="">
                           <p className="font-semibold text-slate-900">{purchase.supplier_name || "-"}</p>
                           <p className="mt-1 text-xs font-medium text-slate-500">Supplier purchase record</p>
                         </div>
@@ -568,7 +456,7 @@ export default function PurchasePage() {
                       </td>
                       <td className="px-5 py-4 text-right align-middle">
                         <div
-                          className={`ml-auto inline-flex min-w-[130px] flex-col rounded-xl border px-3 py-2 text-right ${
+                          className={`ml-auto inline-flex flex-col rounded-xl border px-3 py-2 text-right ${
                             hasDue
                               ? "border-[#ffcf83]/70 bg-[#ffcf83]/20 text-slate-950"
                               : "border-slate-200 bg-slate-50 text-slate-700"
@@ -648,7 +536,7 @@ export default function PurchasePage() {
                   );
                 })}
               </tbody>
-            </table>
+            </table></ResponsiveTable>
           </div>
         ) : (
           <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
@@ -675,22 +563,14 @@ export default function PurchasePage() {
                 <X size={16} />
                 Clear Search
               </button>
-            ) : (
-              <button
-                type="button"
-                className="mt-5 inline-flex items-center gap-2 rounded-xl bg-slate-950 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800"
-                onClick={handleOpenCreateModal}
-              >
-                <Plus size={16} className="text-[#ffcf83]" />
-                Add Purchase
-              </button>
-            )}
+            ) : null}
           </div>
         )}
+      <Pagination pagination={listing.pagination} onPageChange={listing.setPage} loading={listing.loading} />
       </section>
 
       {isPurchaseModalOpen ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-2 sm:p-4 backdrop-blur-sm">
+        <ModalFrame label="Purchase invoice" onClose={handleClosePurchaseModal} managed>
           <div role="dialog" aria-modal="true" aria-labelledby="purchase-editor-title" className="flex h-[96dvh] w-full max-w-[1440px] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
             <div className="h-1.5 w-full" style={{ backgroundColor: accentColor }} />
             <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-5 py-3">
@@ -713,8 +593,8 @@ export default function PurchasePage() {
               </button>
             </div>
 
-            <form className="grid min-h-0 flex-1 overflow-y-auto md:grid-cols-[minmax(0,1fr)_340px] md:overflow-hidden" onSubmit={handleSubmit}>
-              <div className="flex min-h-0 min-w-0 flex-col gap-4 bg-slate-50 p-4 md:overflow-hidden lg:p-5">
+            <form className="grid min-h-0 flex-1 overflow-y-auto lg:grid-cols-[minmax(0,1fr)_340px] lg:overflow-hidden" onSubmit={handleSubmit}>
+              <div className="flex min-h-0 min-w-0 flex-col gap-4 bg-slate-50 p-4 lg:overflow-hidden lg:p-5">
                 <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(180px,0.65fr)]">
                   <div>
                     <label className="label" htmlFor="purchase-supplier">Supplier</label>
@@ -743,23 +623,28 @@ export default function PurchasePage() {
                   <div className="min-h-0 flex-1 overflow-y-auto p-3">
                     <div className="space-y-2">
                       {purchaseLines.map((row, index) => {
-                        const lineTotal = (Number(row.quantity) || 0) * (Number(row.unit_cost) || 0);
+                        const item = itemOptions.find(item => String(item.id) === String(row.item_id));
+                        const lineTotal = purchaseCalculation(row).line_total;
                         return (
                           <div key={index} className="grid grid-cols-2 items-end gap-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3 sm:grid-cols-[minmax(0,1.7fr)_minmax(65px,0.65fr)_minmax(75px,0.8fr)_minmax(80px,0.85fr)_32px]">
                             <div className="col-span-2 sm:col-span-1">
-                              <label className="label" htmlFor={`purchase-item-${index}`}>Item {index + 1}</label>
-                              <select id={`purchase-item-${index}`} required value={row.item_id} onChange={(e) => dispatch(updatePurchaseLine({ index, field: "item_id", value: e.target.value }))}>
-                                <option value="">Select item</option>
-                                {itemOptions.map((item) => <option key={item.id} value={item.id}>{item.item_name}</option>)}
-                              </select>
+                              <label className="label" htmlFor={`purchase-item-${index}`}>Variant {index + 1}</label>
+                              <VariantPicker items={itemOptions} value={row.item_id} label={`Search purchase variant ${index + 1}`}
+                                onChange={item => selectVariant(index, item)} onCreate={admin ? () => setCreatingForLine(index) : undefined} />
                             </div>
                             <div>
                               <label className="label" htmlFor={`purchase-qty-${index}`}>Qty</label>
-                              <input id={`purchase-qty-${index}`} required type="number" min="0.01" step="0.01" value={row.quantity} onChange={(e) => dispatch(updatePurchaseLine({ index, field: "quantity", value: e.target.value }))} />
+                              <select aria-label={`Purchase unit ${index + 1}`} value={row.selected_unit || item?.default_purchase_unit || ""} onChange={e => dispatch(updatePurchaseLine({ index, field: "selected_unit", value: e.target.value }))}>
+                                {(item?.allowed_purchase_units || []).map(unit => <option key={unit}>{unit}</option>)}
+                              </select>
+                              <input id={`purchase-qty-${index}`} required type="number" min="0.000000001" step="any" value={row.quantity} onChange={(e) => dispatch(updatePurchaseLine({ index, field: "quantity", value: e.target.value }))} />
                             </div>
                             <div>
-                              <label className="label" htmlFor={`purchase-cost-${index}`}>Unit cost</label>
-                              <input id={`purchase-cost-${index}`} required type="number" min="0.01" step="0.01" value={row.unit_cost} onChange={(e) => dispatch(updatePurchaseLine({ index, field: "unit_cost", value: e.target.value }))} />
+                              <label className="label" htmlFor={`purchase-cost-${index}`}>Rate per</label>
+                              <select aria-label={`Purchase pricing unit ${index + 1}`} value={row.pricing_unit || item?.purchase_pricing_unit || ""} onChange={e => dispatch(updatePurchaseLine({ index, field: "pricing_unit", value: e.target.value }))}>
+                                {(item?.unit === "g" ? ["kg", "g", "mg"] : [item?.unit]).filter(Boolean).map(unit => <option key={unit}>{unit}</option>)}
+                              </select>
+                              <input id={`purchase-cost-${index}`} required type="number" min="0.00000001" step="any" value={row.unit_cost} onChange={(e) => dispatch(updatePurchaseLine({ index, field: "unit_cost", value: e.target.value }))} />
                             </div>
                             <div>
                               <span className="label">Amount</span>
@@ -782,7 +667,7 @@ export default function PurchasePage() {
                 </details>
               </div>
 
-              <aside aria-label="Bill and payment" className="flex min-h-0 flex-col border-t border-slate-200 bg-white md:border-l md:border-t-0">
+              <aside aria-label="Bill and payment" className="flex min-h-0 flex-col border-t border-slate-200 bg-white lg:border-l lg:border-t-0">
                 <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
                   <div>
                     <p className="text-xs font-bold uppercase tracking-wider text-slate-500">Bill summary</p>
@@ -842,11 +727,11 @@ export default function PurchasePage() {
               </aside>
             </form>
           </div>
-        </div>
+        </ModalFrame>
       ) : null}
 
       {selectedPurchase ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
+        <ModalFrame label="Purchase details" onClose={() => setSelectedPurchase(null)}>
           <div className="max-h-[92vh] w-full max-w-4xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
             <div className="h-1.5 w-full" style={{ backgroundColor: accentColor }} />
             <div className="flex flex-col gap-3 border-b border-slate-200 px-6 py-5 sm:flex-row sm:items-start sm:justify-between">
@@ -890,8 +775,8 @@ export default function PurchasePage() {
                   <h4 className="font-semibold text-slate-950">Purchase Items</h4>
                   <p className="mt-1 text-sm text-slate-500">Complete item lines included in this purchase bill.</p>
                 </div>
-                <div className="overflow-x-auto">
-                  <table className="min-w-full text-left text-sm">
+                <div className="">
+                  <ResponsiveTable><table className="min-w-full text-left text-sm">
                     <thead className="border-b border-slate-200 bg-white text-xs uppercase tracking-[0.12em] text-slate-500">
                       <tr>
                         <th className="px-4 py-3 font-semibold">Item</th>
@@ -904,19 +789,25 @@ export default function PurchasePage() {
                       {(selectedPurchase.purchase_items || []).map((line, index) => (
                         <tr key={line.id || index} className="hover:bg-[#ffcf83]/[0.08]">
                           <td className="px-4 py-3 font-semibold text-slate-900">{line.item_name || line.item?.item_name || "-"}</td>
-                          <td className="px-4 py-3 text-right tabular-nums text-slate-700">{line.quantity}</td>
-                          <td className="px-4 py-3 text-right tabular-nums text-slate-700">{formatCurrency(line.unit_cost)}</td>
+                          <td className="px-4 py-3 text-right tabular-nums text-slate-700">{stockDisplay(line.quantity, line.selected_unit)}</td>
+                          <td className="px-4 py-3 text-right tabular-nums text-slate-700">{formatRate(line.unit_cost, line.pricing_unit)}</td>
                           <td className="px-4 py-3 text-right font-semibold tabular-nums text-slate-950">{formatCurrency(line.line_total)}</td>
                         </tr>
                       ))}
                     </tbody>
-                  </table>
+                  </table></ResponsiveTable>
                 </div>
               </div>
             </div>
           </div>
-        </div>
+        </ModalFrame>
       ) : null}
+      {creatingForLine !== null && <ModalFrame label="Create purchase variant" onClose={() => setCreatingForLine(null)}>
+        <div role="dialog" aria-modal="true" aria-labelledby="purchase-new-variant" className="max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-slate-200 border-t-4 border-t-[#ffcf83] bg-white p-6 shadow-2xl">
+          <h3 id="purchase-new-variant" className="mb-4 text-xl font-bold">Add new product variant</h3>
+          <VariantForm allowOpeningStock={false} onSaved={variantCreated} onUseExisting={variantCreated} onCancel={() => setCreatingForLine(null)} />
+        </div>
+      </ModalFrame>}
     </div>
   );
 }

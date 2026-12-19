@@ -1,5 +1,6 @@
 import { configureStore } from "@reduxjs/toolkit";
 
+import catalogReducer from "../features/catalog/catalogSlice";
 import authReducer from "../features/auth/authSlice";
 import dashboardReducer from "../features/dashboard/dashboardSlice";
 import itemsReducer from "../features/items/itemsSlice";
@@ -14,6 +15,7 @@ import reportsReducer from "../features/reports/reportsSlice";
 export const store = configureStore({
   reducer: {
     auth: authReducer,
+    catalog: catalogReducer,
     dashboard: dashboardReducer,
     items: itemsReducer,
     customers: customersReducer,

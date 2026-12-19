@@ -18,4 +18,13 @@ axiosClient.interceptors.request.use((config) => {
   return config;
 });
 
+axiosClient.interceptors.response.use(response => {
+  const method = response.config.method?.toLowerCase();
+  const url = response.config.url || "";
+  if (["post", "put", "delete", "patch"].includes(method) && !url.includes("sku-preview") && !url.includes("/auth/")) {
+    window.dispatchEvent(new Event("nutsflow:records-changed"));
+  }
+  return response;
+});
+
 export default axiosClient;

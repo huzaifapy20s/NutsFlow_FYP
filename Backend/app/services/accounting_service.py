@@ -1,4 +1,5 @@
 from decimal import Decimal
+from app.services.uom_service import money
 
 from app.models import (
     ChartOfAccount,
@@ -128,7 +129,7 @@ class AccountingService:
 
         sale_item_rows = sale_items if sale_items is not None else sale.sale_items
         cogs_total = sum(
-            (sale_item.quantity * sale_item.unit_cost_snapshot).quantize(Decimal("0.01"))
+            money(sale_item.quantity * sale_item.unit_cost_snapshot)
             for sale_item in sale_item_rows
         )
 
@@ -205,6 +206,11 @@ class AccountingService:
         ).all()
 
         for entry in journal_entries:
+            db.session.delete(entry)
+
+    @staticmethod
+    def reverse_purchase_entry(purchase) -> None:
+        for entry in JournalEntry.query.filter_by(reference_type=ReferenceType.PURCHASE, reference_id=purchase.id).all():
             db.session.delete(entry)
 
     @staticmethod

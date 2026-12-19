@@ -12,11 +12,12 @@ class InvoiceNumberService:
         pattern = re.compile(rf"^{re.escape(invoice_prefix)}(\d{{6}})$")
         invoice_column = getattr(model, invoice_field)
 
-        rows = (
-            db.session.query(invoice_column)
-            .filter(invoice_column.like(f"{invoice_prefix}%"))
-            .all()
-        )
+        with db.session.no_autoflush:
+            rows = (
+                db.session.query(invoice_column)
+                .filter(invoice_column.like(f"{invoice_prefix}%"))
+                .all()
+            )
 
         latest_number = 0
         for (invoice_number,) in rows:

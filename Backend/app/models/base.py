@@ -15,7 +15,9 @@ class Base(DeclarativeBase):
 db = SQLAlchemy(model_class=Base)
 
 MONEY_PRECISION = Numeric(10, 2)
-QUANTITY_PRECISION = Numeric(10, 2)
+QUANTITY_PRECISION = Numeric(24, 6)
+COST_PRECISION = Numeric(24, 12)
+RATE_PRECISION = Numeric(24, 8)
 ZERO_DECIMAL = Decimal("0.00")
 
 

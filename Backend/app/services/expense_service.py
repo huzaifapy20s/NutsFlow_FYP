@@ -1,3 +1,4 @@
+from app.services.transaction_service import atomic_commerce
 from app.models import Expense, FinancialAccount, ChartOfAccount, db
 from app.services.accounting_service import AccountingService
 from app.utils.validators import parse_date_value, parse_decimal, parse_int, require_fields
@@ -5,6 +6,7 @@ from app.utils.validators import parse_date_value, parse_decimal, parse_int, req
 
 class ExpenseService:
     @staticmethod
+    @atomic_commerce
     def create_expense(payload: dict, user_id: int) -> dict:
         require_fields(payload, ["expense_date", "expense_category_account_id", "paid_from_account_id", "amount", "description"])
 

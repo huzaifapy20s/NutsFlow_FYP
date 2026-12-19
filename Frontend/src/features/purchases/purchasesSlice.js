@@ -1,3 +1,4 @@
+import { formatInputDecimal } from "../../utils/formatters";
 import { createAsyncThunk, createSlice } from "@reduxjs/toolkit";
 import axiosClient from "../../api/axiosClient";
 
@@ -55,7 +56,8 @@ export const deletePurchase = createAsyncThunk("purchases/deletePurchase", async
 export const restorePurchase = createAsyncThunk("purchases/restorePurchase", async (purchaseData, { rejectWithValue }) => {
   try {
     // Remove id field if it exists to create a new purchase
-    const { id, ...cleanData } = purchaseData;
+    const cleanData = { ...purchaseData };
+    delete cleanData.id;
     const response = await axiosClient.post("/api/purchases", cleanData);
     return response.data.data;
   } catch (error) {
@@ -80,7 +82,12 @@ const purchasesSlice = createSlice({
       state.draft[field] = value;
     },
     setPurchaseDraft: (state, action) => {
-      state.draft = action.payload;
+      state.draft = { ...action.payload, purchase_items: action.payload.purchase_items.map(row => ({
+        ...row, quantity: formatInputDecimal(row.quantity), unit_cost: formatInputDecimal(row.unit_cost),
+      })) };
+      for (const name of ["discount_amount", "tax_amount", "paid_amount"]) {
+        if (state.draft[name] != null) state.draft[name] = formatInputDecimal(state.draft[name]);
+      }
     },
     addPurchaseLine: (state) => {
       state.draft.purchase_items.push({ item_id: "", quantity: "0.00", unit_cost: "0.00" });
