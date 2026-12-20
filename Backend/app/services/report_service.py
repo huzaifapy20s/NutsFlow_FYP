@@ -5,7 +5,7 @@ from app.services.uom_service import money
 from sqlalchemy import extract, func, cast
 from app.models.base import MONEY_PRECISION
 
-from app.models import Expense, Item, ParentProduct, Purchase, Sale, SaleItem, db
+from app.models import JournalEntry, JournalEntryLine, ChartOfAccount, ReferenceType, Expense, Item, ParentProduct, Purchase, Sale, SaleItem, db
 from app.services.catalog_service import metadata
 from app.services.product_report_service import ProductReportService, matches
 
@@ -207,16 +207,19 @@ class ReportService:
         cogs = db.session.query(
             cast(func.coalesce(func.sum(func.round(SaleItem.quantity * SaleItem.unit_cost_snapshot, 2)), 0), MONEY_PRECISION)
         ).join(Sale, Sale.id == SaleItem.sale_id).filter(Sale.sale_status == "completed")
-        expenses = db.session.query(func.coalesce(func.sum(Expense.amount), 0))
+        # Journal dates preserve expense corrections across accounting periods.
+        expenses = db.session.query(func.coalesce(func.sum(JournalEntryLine.debit_amount - JournalEntryLine.credit_amount), 0)).join(JournalEntry, JournalEntry.id == JournalEntryLine.journal_entry_id).join(ChartOfAccount, ChartOfAccount.id == JournalEntryLine.account_id).filter(JournalEntry.reference_type == ReferenceType.EXPENSE, ChartOfAccount.account_type == "expense")
+        legacy_expenses = db.session.query(func.coalesce(func.sum(Expense.amount), 0)).filter(~Expense.journal_entries.any(), Expense.status == "posted")
         for boundary, lower in ((date_from, True), (date_to, False)):
             if boundary is not None:
                 sale_day = func.date(Sale.sale_date)
                 sales = sales.filter(sale_day >= boundary if lower else sale_day <= boundary)
                 cogs = cogs.filter(sale_day >= boundary if lower else sale_day <= boundary)
-                expenses = expenses.filter(Expense.expense_date >= boundary if lower else Expense.expense_date <= boundary)
+                expenses = expenses.filter(JournalEntry.entry_date >= boundary if lower else JournalEntry.entry_date <= boundary)
+                legacy_expenses = legacy_expenses.filter(Expense.expense_date >= boundary if lower else Expense.expense_date <= boundary)
         total_revenue = sales.scalar()
         total_cogs = cogs.scalar()
-        total_expenses = expenses.scalar()
+        total_expenses = expenses.scalar() + legacy_expenses.scalar()
 
         gross_profit = total_revenue - total_cogs
         net_profit = gross_profit - total_expenses

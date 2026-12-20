@@ -1,4 +1,4 @@
-import { createAsyncThunk, createSlice } from "@reduxjs/toolkit";
+import { createAsyncThunk, createSlice, nanoid } from "@reduxjs/toolkit";
 import axiosClient from "../../api/axiosClient";
 
 const initialDraft = {
@@ -22,7 +22,7 @@ export const fetchExpenses = createAsyncThunk("expenses/fetchExpenses", async (_
 export const createExpense = createAsyncThunk("expenses/createExpense", async (_, { getState, rejectWithValue }) => {
   try {
     const payload = getState().expenses.draft;
-    const response = await axiosClient.post("/api/expenses", payload);
+    const response = payload.id ? await axiosClient.put(`/api/expenses/${payload.id}`, { ...payload, expected_updated_at: payload.updated_at, expected_revision: payload.revision }) : await axiosClient.post("/api/expenses", payload);
     return response.data.data;
   } catch (error) {
     return rejectWithValue(error.response?.data?.message || "Failed to create expense.");
@@ -33,7 +33,7 @@ const expensesSlice = createSlice({
   name: "expenses",
   initialState: {
     list: [],
-    draft: initialDraft,
+    draft: { ...initialDraft, request_key: nanoid() },
     loading: false,
     submitting: false,
     error: null,
@@ -43,8 +43,10 @@ const expensesSlice = createSlice({
       const { field, value } = action.payload;
       state.draft[field] = value;
     },
+    setExpenseDraft: (state, action) => { state.draft = action.payload; state.error = null; },
     resetExpenseDraft: (state) => {
-      state.draft = initialDraft;
+      state.error = null;
+      state.draft = { ...initialDraft, request_key: nanoid() };
     },
   },
   extraReducers: (builder) => {
@@ -58,10 +60,11 @@ const expensesSlice = createSlice({
       })
       .addCase(createExpense.pending, (state) => {
         state.submitting = true;
+        state.error = null;
       })
       .addCase(createExpense.fulfilled, (state) => {
         state.submitting = false;
-        state.draft = initialDraft;
+        state.draft = { ...initialDraft, request_key: nanoid() };
       })
       .addCase(createExpense.rejected, (state, action) => {
         state.submitting = false;
@@ -70,5 +73,5 @@ const expensesSlice = createSlice({
   },
 });
 
-export const { setExpenseField, resetExpenseDraft } = expensesSlice.actions;
+export const { setExpenseField, resetExpenseDraft, setExpenseDraft } = expensesSlice.actions;
 export default expensesSlice.reducer;

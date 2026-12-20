@@ -133,10 +133,16 @@ def _listing(resource):
     if resource in ("sales", "purchases"): return invoice_listing(Sale if resource == "sales" else Purchase)
     if resource == "expenses":
         query = dated(search_query(Expense.query, [Expense.id, Expense.description, Expense.reference_number, Expense.expense_date, Expense.amount]), Expense.expense_date)
+        status = request.args.get("status", "all")
+        if status not in ("all", "posted", "cancelled"):
+            raise ValueError("Invalid expense status.")
+        if status != "all": query = query.filter(Expense.status == status)
+        active = query.filter(Expense.status == "posted")
         today = date.today()
-        month = query.filter(func.extract("year", Expense.expense_date) == today.year, func.extract("month", Expense.expense_date) == today.month)
-        summary = {"records": query.count(), "total_amount": total(query, Expense.amount), "current_month": total(month, Expense.amount), "largest_expense": str(scalar(query, func.coalesce(func.max(Expense.amount), 0))), "expense_account_count": ChartOfAccount.query.filter(ChartOfAccount.account_type == "expense").count()}
-        return query_response(query, lambda row: {"id": row.id, "expense_date": row.expense_date.isoformat(), "amount": str(row.amount), "description": row.description, "reference_number": row.reference_number}, summary=summary, sorts={"id": Expense.id, "date": Expense.expense_date, "amount": Expense.amount, "description": Expense.description})
+        month = active.filter(func.extract("year", Expense.expense_date) == today.year, func.extract("month", Expense.expense_date) == today.month)
+        summary = {"records":query.count(), "total_amount":total(active, Expense.amount), "current_month":total(month, Expense.amount), "largest_expense":str(scalar(active, func.coalesce(func.max(Expense.amount),0))), "expense_account_count":ChartOfAccount.query.filter(ChartOfAccount.account_type == "expense").count()}
+        from app.services.expense_service import ExpenseService
+        return query_response(query, ExpenseService.serialize, summary=summary, sorts={"id":Expense.id,"date":Expense.expense_date,"amount":Expense.amount,"description":Expense.description})
     if resource in MODELS:
         model = MODELS[resource]
         query = search_query(model.query, [model.name] + ([model.code] if hasattr(model, "code") else []))

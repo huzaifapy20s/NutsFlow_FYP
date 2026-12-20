@@ -1,3 +1,6 @@
+import ExpenseDetailsModal from "../../components/ExpenseDetailsModal";
+import ActionMenu from "../../components/ActionMenu";
+import axiosClient from "../../api/axiosClient";
 import ModalFrame from "../../components/common/ModalFrame";
 import useServerList from "../../hooks/useServerList";
 import SearchToolbar from "../../components/common/SearchToolbar";
@@ -25,7 +28,7 @@ import {
 } from "../../features/accounts/accountsSlice";
 import {
   createExpense,
-  setExpenseField,
+  setExpenseField, resetExpenseDraft, setExpenseDraft,
 } from "../../features/expenses/expensesSlice";
 import { formatCurrency } from "../../utils/formatters";
 
@@ -50,10 +53,14 @@ export default function ExpensePage() {
   const { chartAccounts, financialAccounts } = useSelector(
     (state) => state.accounts,
   );
+  const admin = useSelector(state => state.auth.user?.role) === "admin";
+  const [selection,setSelection] = useState(null), [activeAction,setActiveAction] = useState(null), [status,setStatus] = useState("all");
+  const [actionError,setActionError] = useState("");
+  const editExpense = async id => {try{const r=await axiosClient.get(`/api/expenses/${id}`);dispatch(setExpenseDraft(r.data.data));setExpenseModalOpen(true);setActiveAction(null);setActionError("");}catch(e){setActionError(e.response?.data?.message || "Unable to load expense.");}};
   const [expenseModalOpen, setExpenseModalOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const [sort, setSort] = useState("id:desc");
-  const listing = useServerList("/api/expenses", { search: searchTerm, sort_by: sort.split(":")[0], sort_order: sort.split(":")[1] });
+  const listing = useServerList("/api/expenses", { status, search: searchTerm, sort_by: sort.split(":")[0], sort_order: sort.split(":")[1] });
   const expenses = listing.rows;
   const filteredExpenses = listing.rows;
 
@@ -115,7 +122,9 @@ export default function ExpensePage() {
       </div>
 
       <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
-        <SearchToolbar value={searchTerm} onChange={setSearchTerm} placeholder="Search expense, date or reference..." count={listing.pagination?.total_records} sort={sort} onSort={setSort} sortOptions={[["id:desc","Latest first"],["id:asc","Oldest first"],["date:desc","Latest date"],["amount:desc","Highest amount"]]}><button type="button" className="primary-btn" onClick={() => setExpenseModalOpen(true)}><Plus size={14} />Add Expense</button></SearchToolbar>
+        <SearchToolbar value={searchTerm} onChange={setSearchTerm} placeholder="Search expense, date or reference..." count={listing.pagination?.total_records} sort={sort} onSort={setSort} sortOptions={[["id:desc","Latest first"],["id:asc","Oldest first"],["date:desc","Latest date"],["amount:desc","Highest amount"]]}><button type="button" className="primary-btn" onClick={() => {dispatch(resetExpenseDraft());setExpenseModalOpen(true);}}><Plus size={14} />Add Expense</button></SearchToolbar>
+        <div className="filter-bar"><select aria-label="Expense status" value={status} onChange={e=>setStatus(e.target.value)}><option value="all">All statuses</option><option value="posted">Posted</option><option value="cancelled">Cancelled</option></select></div>
+        {actionError && <p role="alert" className="list-feedback list-error">{actionError}</p>}
         <ListFeedback list={listing} />
         {listing.error || (loading && !filteredExpenses.length) ? null : filteredExpenses.length > 0 ? (
           <div className="">
@@ -127,6 +136,7 @@ export default function ExpensePage() {
                   <th className="px-5 py-4 font-semibold">Date</th>
                   <th className="px-5 py-4 font-semibold">Reference</th>
                   <th className="px-5 py-4 text-right font-semibold">Amount</th>
+                  <th>Status</th><th>Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -169,6 +179,9 @@ export default function ExpensePage() {
                     <td className="px-5 py-4 text-right align-middle font-bold text-slate-950">
                       {formatCurrency(expense.amount)}
                     </td>
+                    <td><span className={`status-badge ${expense.status === "cancelled" ? "status-due" : "status-good"}`}>{expense.status === "cancelled" ? "Cancelled" : "Posted"}</span></td>
+                    <td><ActionMenu open={activeAction === expense.id} onClose={()=>setActiveAction(null)}><button type="button" className="secondary-btn" onClick={()=>setActiveAction(expense.id)}>Actions</button><div className="flex flex-col gap-1 p-2"><button type="button" className="secondary-btn" onClick={()=>{setSelection({id:expense.id});setActiveAction(null);}}>View Expense</button>{admin && <button type="button" className="secondary-btn" onClick={()=>{setSelection({id:expense.id,tab:"History"});setActiveAction(null);}}>View History</button>}{admin && expense.status !== "cancelled" && <><button type="button" className="secondary-btn" onClick={()=>editExpense(expense.id)}>Edit Expense</button><button type="button" className="secondary-btn text-rose-700" onClick={()=>{setSelection({id:expense.id,cancel:true});setActiveAction(null);}}>Cancel Expense</button></>}</div></ActionMenu></td>
+
                   </tr>
                 ))}
               </tbody>
@@ -202,6 +215,7 @@ export default function ExpensePage() {
       <Pagination pagination={listing.pagination} onPageChange={listing.setPage} loading={listing.loading} />
       </section>
 
+      {selection && <ExpenseDetailsModal key={`${selection.id}-${selection.tab}-${selection.cancel}`} selection={selection} admin={admin} onClose={()=>setSelection(null)} onSaved={listing.reload} />}
       {expenseModalOpen ? (
         <ModalFrame label="Add expense" onClose={() => setExpenseModalOpen(false)}>
           <form
@@ -228,7 +242,7 @@ export default function ExpensePage() {
                     id="expense-modal-title"
                     className="mt-1 text-xl font-bold text-slate-950"
                   >
-                    Add Expense
+                    {draft.id ? "Edit Expense" : "Add Expense"}
                   </h2>
                   <p className="mt-1 text-sm text-slate-500">
                     Enter expense details and post them to accounting.
@@ -361,6 +375,7 @@ export default function ExpensePage() {
                     }
                   />
                 </div>
+                <div><label className="label">Notes (optional)<textarea rows={2} value={draft.notes || ""} onChange={e=>dispatch(setExpenseField({field:"notes",value:e.target.value}))} /></label></div>
               </div>
             </div>
 

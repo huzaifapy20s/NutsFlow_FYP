@@ -39,7 +39,7 @@ from app.models.chart_of_account import ChartOfAccount
 from app.models.financial_account import FinancialAccount
 from app.models.journal_entry import JournalEntry
 from app.models.journal_entry_line import JournalEntryLine
-from app.models.expense import Expense
+from app.models.expense import Expense, ExpenseAudit
 
 __all__ = [
     "Base",

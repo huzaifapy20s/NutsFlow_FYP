@@ -285,7 +285,7 @@ class AccountingService:
 
     @staticmethod
     def create_expense_entry(expense, created_by_id: int) -> None:
-        AccountingService.create_journal_entry(
+        return AccountingService.create_journal_entry(
             entry_date=expense.expense_date,
             reference_type=ReferenceType.EXPENSE,
             reference_id=expense.id,
