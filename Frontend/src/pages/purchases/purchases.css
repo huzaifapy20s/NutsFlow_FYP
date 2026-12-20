@@ -1,0 +1,39 @@
+/* Match the Items listing density without changing purchase forms or dialogs. */
+.purchase-list-table td { padding-top: 4px; padding-bottom: 4px; }
+.purchase-list-table td .mt-1 { margin-top: 1px; }
+.purchase-list-table .purchase-record-id { padding: 2px 6px; }
+.purchase-list-table .purchase-record-date { padding: 3px 6px; font-size: 12px; line-height: 16px; }
+.purchase-list-table .purchase-record-balance { padding: 2px 6px; line-height: 16px; }
+.purchase-list-table .purchase-record-balance > span:last-child { margin-top: 0; font-size: 10px; line-height: 12px; letter-spacing: .025em; }
+@media (min-width: 680px) {
+  .purchase-list-table tbody tr { height: 42px; }
+}
+
+.purchase-list-scroll {
+  max-height: max(240px, calc(100dvh - 360px));
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+@media (min-width: 680px) {
+  .purchase-list-scroll thead th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+  }
+}
+
+.purchase-entry-row { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)) 32px; align-items: start; gap: 10px; padding: 12px; border: 1px solid #e2e8f0; border-radius: 10px; background: #f8fafc; }
+.purchase-entry-search { grid-column: 1 / -1; padding-bottom: 8px; border-bottom: 1px solid #e2e8f0; }
+.erp-dialog .purchase-entry-search input[role="combobox"] { width: 100%; height: 42px; font-size: 13px; padding: 10px 12px; background: white; }
+.purchase-search-results { margin: 0; box-shadow: 0 12px 30px #0f172a26; }
+.purchase-search-results [role="option"] { padding: 10px 12px; }
+@media (max-width: 639px) {
+  .purchase-entry-row { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+}
+
+.purchase-previous-rate { margin-top: 5px; font-size: 11px; line-height: 15px; color: #c2410c; }
+
+.purchase-unit-input { display: flex; min-width: 0; }
+.erp-dialog .purchase-unit-input select { flex: 0 0 58px; width: 58px; border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.erp-dialog .purchase-unit-input input { flex: 1 1 0; width: 0; min-width: 0; border-left: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.purchase-entry-row > .purchase-entry-remove { margin-top: 22px; }

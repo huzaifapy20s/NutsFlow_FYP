@@ -79,3 +79,4 @@ __all__ = [
     "JournalEntryLine",
     "Expense",
 ]
+from app.models.price_change import PriceChange

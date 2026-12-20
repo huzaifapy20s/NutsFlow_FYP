@@ -41,6 +41,17 @@ export default function PosPage() {
     if (accounts.length === 1 && !pos.receipt_account_id) dispatch(setPosField({ field: "receipt_account_id", value: String(accounts[0].id) }));
   }, [accounts, pos.receipt_account_id, dispatch]);
 
+  useEffect(() => {
+    const refresh = () => dispatch(fetchItems());
+    window.addEventListener("focus", refresh);
+    window.addEventListener("nutsflow:records-changed", refresh);
+    const timer = setInterval(refresh, 30000);
+    return () => { clearInterval(timer); window.removeEventListener("focus", refresh); window.removeEventListener("nutsflow:records-changed", refresh); };
+  }, [dispatch]);
+  const changedPrice = [...pos.cartItems, ...(draft ? [draft] : [])].some(row => {
+    const item = items.find(i => i.id === (row.item_id || row.id));
+    return item && row.sale_price != null && (row.sale_pricing_unit !== item.sale_pricing_unit || Number(row.sale_price) !== Number(item.sale_price));
+  });
   const results = useMemo(() => {
     const term = query.trim().toLowerCase();
     if (!term) return EMPTY;
@@ -156,7 +167,7 @@ export default function PosPage() {
               <button type="button" className="pos-icon-button pos-remove-button" aria-label={`Remove ${row.item_name} line ${index + 1}`} onClick={() => { dispatch(removeFromCart(row.cart_id)); if (editingId === row.cart_id) resetEntry(); }}><Trash2 size={14} /></button></div></td></tr>;
         })}</tbody></table> : <div className="pos-empty-bill"><div className="pos-empty-receipt"><ReceiptText size={35} strokeWidth={1.1} /></div><h2>Your next bill starts here</h2><p>Search a product above and add it to the bill.</p>
           <span><Search size={12} /> Find a product <ChevronRight size={12} /> Add quantity <ChevronRight size={12} /> Save bill</span></div>}</div>
-      <div className="pos-cart-footer"><span>{pos.cartItems.length} bill {pos.cartItems.length === 1 ? "line" : "lines"}</span><span className="flex items-center gap-1.5"><CheckCircle2 size={13} /> Live totals</span></div>
+      {changedPrice && <p role="status" className="p-2 text-xs text-amber-700">An item selling price has changed. Existing bill rates are preserved; review them before checkout.</p>}<div className="pos-cart-footer"><span>{pos.cartItems.length} bill {pos.cartItems.length === 1 ? "line" : "lines"}</span><span className="flex items-center gap-1.5"><CheckCircle2 size={13} /> Live totals</span></div>
     </section>
 
     <aside className="pos-payment-panel" aria-label="Payment and checkout"><div className="pos-payment-heading"><div><p>CHECKOUT</p><h2>Payment details</h2></div><span><UserRound size={17} /></span></div>

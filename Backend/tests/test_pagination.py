@@ -110,7 +110,9 @@ class PaginationTests(unittest.TestCase):
         self.assertEqual(len(data["ledger_entries"]), 7)
         self.assertEqual(D(data["total_credit"]), D("8100"))
         self.assertEqual(D(data["closing_balance"]), D("-8100"))
-        self.assertEqual(D(data["ledger_entries"][-1]["balance"]), D("-8100"))
+        self.assertEqual(D(data["ledger_entries"][-1]["balance"]), D("-300"))
+        latest = self.get(f"/api/accounts/general-ledger/{income.id}")["data"]
+        self.assertEqual(D(latest["ledger_entries"][0]["balance"]), D("-8100"))
         filtered = self.get(f"/api/accounts/general-ledger/{income.id}", search="sale", sort_by="date", sort_order="desc")["data"]
         self.assertEqual(D(filtered["filtered_closing_balance"]), D("-8100"))
         self.assertEqual(D(self.get("/api/reports/products")["summary"]["sales_amount"]), D("8100"))
@@ -134,6 +136,44 @@ class PaginationTests(unittest.TestCase):
         self.assertEqual(D(stock["summary"]["inventory_value"]), D("54000"))
         self.assertEqual(D(stock["summary"]["retail_value"]), D("67500"))
         self.assertEqual(self.get("/api/accounts/financial-accounts")["pagination"]["total_records"], 1)
+
+    def test_latest_created_records_are_first_across_pages(self):
+        for endpoint, model in (("items", Item), ("customers", Customer), ("suppliers", Supplier)):
+            newest = model.query.order_by(model.id.desc()).first().id
+            first = self.get(f"/api/{endpoint}")
+            self.assertEqual(first["data"][0]["id"], newest)
+            ids = []
+            for page in (1, 2, 3):
+                ids.extend(row["id"] for row in self.get(f"/api/{endpoint}", page=page)["data"])
+            self.assertEqual(ids, sorted(ids, reverse=True))
+            self.assertEqual(len(ids), len(set(ids)))
+            ascending = self.get(f"/api/{endpoint}", sort_by="id", sort_order="asc")
+            self.assertEqual(ascending["data"][0]["id"], min(ids))
+        for _ in range(2):
+            test_uom.CommerceTests.purchase(self)
+            test_uom.CommerceTests.sale(self)
+        for endpoint in ("purchases", "sales"):
+            ids = [row["id"] for row in self.get(f"/api/{endpoint}")["data"]]
+            self.assertEqual(len(ids), 2)
+            self.assertEqual(ids, sorted(ids, reverse=True))
+
+    def test_all_account_ledgers_show_newest_first_without_recalculating_balances(self):
+        for _ in range(3):
+            test_uom.CommerceTests.purchase(self)
+            test_uom.CommerceTests.sale(self)
+        income = ChartOfAccount.query.filter_by(account_code="4000").one()
+        for url in (f"/api/accounts/general-ledger/{income.id}",
+                    f"/api/accounts/customer-ledger/{self.customer.id}",
+                    f"/api/accounts/supplier-ledger/{self.supplier.id}"):
+            body = self.get(url)["data"]
+            rows = body["ledger_entries"]
+            self.assertEqual(D(rows[0]["balance"]), D(body["closing_balance"]))
+            self.assertEqual(body["closing_balance"], body["filtered_closing_balance"])
+            positions = [int(row["id"].rsplit("_", 1)[1]) for row in rows]
+            self.assertEqual(positions, sorted(positions, reverse=True))
+            filtered = self.get(url, search=rows[0]["description"])["data"]
+            self.assertEqual(filtered["ledger_entries"][0]["id"], rows[0]["id"])
+            self.assertEqual(filtered["ledger_entries"][0]["balance"], rows[0]["balance"])
 
     def test_invalid_empty_and_last_page_after_deletion(self):
         for endpoint in ("/api/items", "/api/customers", "/api/suppliers", "/api/sales", "/api/purchases", "/api/expenses", "/api/catalog/grades", "/api/reports/products", "/api/reports/sales", "/api/accounts/chart-of-accounts", "/api/dashboard/low-stock"):

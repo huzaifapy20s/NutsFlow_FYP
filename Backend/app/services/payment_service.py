@@ -102,6 +102,8 @@ class PaymentService:
             purchase = Purchase.query.get(parse_int(payload["purchase_id"], "purchase_id"))
             if not purchase:
                 raise LookupError("Purchase not found.")
+            if purchase.purchase_status == "cancelled":
+                raise ValueError("Cannot pay a cancelled purchase.")
             if purchase.supplier_id != supplier.id:
                 raise ValueError("Selected purchase does not belong to the given supplier.")
             if amount > purchase.balance_due:

@@ -1,16 +1,29 @@
 from flask import Blueprint, request
-from flask_jwt_extended import get_jwt_identity, jwt_required
+from flask_jwt_extended import get_jwt_identity
 
 from app.models import Purchase, db
 from app.services.purchase_service import PurchaseService
 from app.utils.api_response import error_response, success_response
 from app.services.listing_service import listing_response
 
+from app.auth.decorators import role_required
+
 purchase_bp = Blueprint("purchase_bp", __name__)
 
 
+@purchase_bp.post("/preview")
+@role_required("admin")
+def preview_purchase():
+    try:
+        return success_response(PurchaseService.preview(request.get_json() or {}))
+    except ValueError as exc:
+        return error_response(str(exc), 400)
+    except LookupError as exc:
+        return error_response(str(exc), 404)
+
+
 @purchase_bp.post("")
-@jwt_required()
+@role_required("admin")
 def create_purchase():
     try:
         result = PurchaseService.create_purchase(request.get_json() or {}, int(get_jwt_identity()))
@@ -27,7 +40,7 @@ def create_purchase():
 
 
 @purchase_bp.get("")
-@jwt_required()
+@role_required("admin")
 def list_purchases():
     if request.args.get("lookup") != "true": return listing_response("purchases")
     purchases = (
@@ -52,7 +65,7 @@ def list_purchases():
 
 
 @purchase_bp.get("/<int:purchase_id>")
-@jwt_required()
+@role_required("admin")
 def get_purchase(purchase_id: int):
     purchase = Purchase.query.get(purchase_id)
     if not purchase:
@@ -62,7 +75,7 @@ def get_purchase(purchase_id: int):
 
 
 @purchase_bp.put("/<int:purchase_id>")
-@jwt_required()
+@role_required("admin")
 def update_purchase(purchase_id: int):
     try:
         result = PurchaseService.update_purchase(purchase_id, request.get_json() or {}, int(get_jwt_identity()))
@@ -79,11 +92,11 @@ def update_purchase(purchase_id: int):
 
 
 @purchase_bp.delete("/<int:purchase_id>")
-@jwt_required()
+@role_required("admin")
 def delete_purchase(purchase_id: int):
     try:
         PurchaseService.delete_purchase(purchase_id, int(get_jwt_identity()))
-        return success_response(None, "Purchase deleted successfully.", 200)
+        return success_response(None, "Purchase cancelled; invoice and audit records retained.", 200)
     except ValueError as exc:
         db.session.rollback()
         return error_response(str(exc), 400)

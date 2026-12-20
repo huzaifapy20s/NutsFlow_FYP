@@ -143,7 +143,7 @@ const fixtureSummary = rows => ({ records: rows.length, balance: String(sum(rows
     }
     console.log('Reviewed', route);
   }
-  fs.writeFileSync(path.join(output, 'measurements.json'), JSON.stringify({ errors, measurements, requests }, null, 2));
+  fs.writeFileSync(path.join(output, process.env.UI_ROUTES ? 'pos-measurements.json' : 'measurements.json'), JSON.stringify({ errors, measurements, requests }, null, 2));
   if (stage !== 'before' && !process.env.UI_ROUTES) {
     await size(1366,768); await navigate('/items');
     await waitFor(`document.querySelectorAll('main .listing-table tbody tr[data-record]').length===10`);
@@ -195,7 +195,7 @@ const fixtureSummary = rows => ({ records: rows.length, balance: String(sum(rows
     await screenshot('login-390');await evaluate(`localStorage.removeItem('__reviewLoggedOut')`);
     console.log('PASS: sidebar persistence/tooltips/mobile focus; pagination/filter/sort/summary behavior; SKU copy; five form dialogs; twelve purchase lines; role controls; login.');
   }
-  fs.writeFileSync(path.join(output, 'measurements.json'), JSON.stringify({ errors, measurements, requests }, null, 2));
+  fs.writeFileSync(path.join(output, process.env.UI_ROUTES ? 'pos-measurements.json' : 'measurements.json'), JSON.stringify({ errors, measurements, requests }, null, 2));
   if (stage !== 'before') {
     const failures = measurements.filter(row => row.scrollWidth > row.clientWidth + 2 || row.overflow.length || row.rows > 10);
     assert.deepEqual(failures, [], 'Pages, tables and forms fit their containers; listings have at most ten records');

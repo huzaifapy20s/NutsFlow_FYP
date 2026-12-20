@@ -1,0 +1,140 @@
+{
+  "measurements": [
+    {
+      "width": 1366,
+      "tab": "Details",
+      "cards": 6,
+      "tabs": 5,
+      "columns": "404.906px 404.906px 404.906px",
+      "scroll": 1255,
+      "client": 1255
+    },
+    {
+      "width": 1366,
+      "tab": "Purchases",
+      "cards": 6,
+      "tabs": 5,
+      "columns": "399.906px 399.906px 399.906px",
+      "scroll": 1240,
+      "client": 1240
+    },
+    {
+      "width": 1366,
+      "tab": "Sales",
+      "cards": 6,
+      "tabs": 5,
+      "columns": "399.906px 399.906px 399.906px",
+      "scroll": 1240,
+      "client": 1240
+    },
+    {
+      "width": 1366,
+      "tab": "Stock History",
+      "cards": 6,
+      "tabs": 5,
+      "columns": "399.906px 399.906px 399.906px",
+      "scroll": 1240,
+      "client": 1240
+    },
+    {
+      "width": 1366,
+      "tab": "Price History",
+      "cards": 6,
+      "tabs": 5,
+      "columns": "399.906px 399.906px 399.906px",
+      "scroll": 1240,
+      "client": 1240
+    },
+    {
+      "width": 1280,
+      "tab": "Details",
+      "cards": 6,
+      "tabs": 5,
+      "columns": "378.531px 378.531px 378.531px",
+      "scroll": 1176,
+      "client": 1176
+    },
+    {
+      "width": 1280,
+      "tab": "Purchases",
+      "cards": 6,
+      "tabs": 5,
+      "columns": "373.531px 373.531px 373.531px",
+      "scroll": 1161,
+      "client": 1161
+    },
+    {
+      "width": 1280,
+      "tab": "Sales",
+      "cards": 6,
+      "tabs": 5,
+      "columns": "373.531px 373.531px 373.531px",
+      "scroll": 1161,
+      "client": 1161
+    },
+    {
+      "width": 1280,
+      "tab": "Stock History",
+      "cards": 6,
+      "tabs": 5,
+      "columns": "373.531px 373.531px 373.531px",
+      "scroll": 1161,
+      "client": 1161
+    },
+    {
+      "width": 1280,
+      "tab": "Price History",
+      "cards": 6,
+      "tabs": 5,
+      "columns": "373.531px 373.531px 373.531px",
+      "scroll": 1161,
+      "client": 1161
+    },
+    {
+      "width": 390,
+      "tab": "Details",
+      "cards": 6,
+      "tabs": 5,
+      "columns": "154.891px 154.906px",
+      "scroll": 342,
+      "client": 342
+    },
+    {
+      "width": 390,
+      "tab": "Purchases",
+      "cards": 6,
+      "tabs": 5,
+      "columns": "154.891px 154.906px",
+      "scroll": 342,
+      "client": 342
+    },
+    {
+      "width": 390,
+      "tab": "Sales",
+      "cards": 6,
+      "tabs": 5,
+      "columns": "154.891px 154.906px",
+      "scroll": 342,
+      "client": 342
+    },
+    {
+      "width": 390,
+      "tab": "Stock History",
+      "cards": 6,
+      "tabs": 5,
+      "columns": "154.891px 154.906px",
+      "scroll": 342,
+      "client": 342
+    },
+    {
+      "width": 390,
+      "tab": "Price History",
+      "cards": 6,
+      "tabs": 5,
+      "columns": "154.891px 154.906px",
+      "scroll": 342,
+      "client": 342
+    }
+  ],
+  "errors": []
+}

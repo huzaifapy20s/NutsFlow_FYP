@@ -1,10 +1,9 @@
-import { ArrowRight, Check, Scale, X } from "lucide-react";
+import { ArrowRight, Check, X } from "lucide-react";
 import { calculateLine, exceedsQuantity, stockDisplay, sumMoney } from "../utils/uom";
 import { formatCurrency, formatInputDecimal } from "../utils/formatters";
 
 export default function PosLineEntry({ value, reserved, editing, inputRef, onChange, onSubmit, onCancel }) {
-  if (!value) return <div className="pos-entry-empty"><div className="pos-entry-empty-icon"><Scale size={22} strokeWidth={1.6} /></div>
-    <div><p className="font-semibold text-slate-700">Ready for the next item</p><p className="mt-1 text-xs text-slate-500">Search a name or SKU above. Weight, amount and rate will appear here.</p></div></div>;
+  if (!value) return null;
   const weight = (value.base_unit || value.unit) === "g";
   const byAmount = value.selling_mode === "amount";
   const calculation = calculateLine(value, value);

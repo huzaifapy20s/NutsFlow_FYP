@@ -166,8 +166,10 @@ class CommerceTests(unittest.TestCase):
         self.assertEqual(self.item.stock_quantity, D("0"))
         self.assertEqual(self.supplier.opening_balance, D("0"))
         self.assertEqual(self.cash.current_balance, opening_cash)
-        self.assertEqual(Purchase.query.count(), 0)
-        self.assertEqual(JournalEntry.query.count(), 0)
+        self.assertEqual(Purchase.query.count(), 1)
+        self.assertEqual(db.session.get(Purchase, purchase["id"]).purchase_status, "cancelled")
+        self.assertGreater(JournalEntry.query.count(), 0)
+        self.assert_balanced()
 
     def test_purchase_with_later_activity_rejected_atomically(self):
         purchase = self.purchase()

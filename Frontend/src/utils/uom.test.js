@@ -60,12 +60,12 @@ test("invoice discounts and payments round half-up with exact cents", () => {
   assert.equal(exceedsQuantity("0.300001", "0.3"), true);
 });
 test("receipt quantities use short consistent units without padding or repeating decimals", () => {
-  assert.equal(stockDisplay("116.866666666666666666666666", "g"), "116.867 g");
+  assert.equal(stockDisplay("116.866666666666666666666666", "g"), "116.87 g");
   assert.equal(stockDisplay("1.000000000", "kg"), "1 kg");
-  assert.equal(stockDisplay("0.000151", "kg"), "0.151 g");
-  assert.equal(stockDisplay("0.151333333333333333333333", "g"), "0.151 g");
-  assert.equal(stockDisplay("0.000001", "g"), "0.001 mg");
-  assert.equal(stockDisplay("1116.866667", "g"), "1.117 kg");
+  assert.equal(stockDisplay("0.000151", "kg"), "0.15 g");
+  assert.equal(stockDisplay("0.151333333333333333333333", "g"), "0.15 g");
+  assert.equal(stockDisplay("0.000001", "g"), "0 mg");
+  assert.equal(stockDisplay("1116.866667", "g"), "1.12 kg");
   assert.equal(quantityParts("0.116867000", "kg").exactValue, "116.867");
 });
 test("rates and editable input lose database zero padding without losing precision", () => {
@@ -75,16 +75,26 @@ test("rates and editable input lose database zero padding without losing precisi
   assert.equal(formatInputDecimal("0.123456789"), "0.123456789");
   assert.equal(formatInputDecimal(""), "");
   assert.equal(formatRate("3000.00000000", "kg", { currency: false }), "3,000/kg");
-  assert.equal(formatRate("0.00250000", "mg"), "Rs 0.0025/mg");
+  assert.equal(formatRate("0.00250000", "mg"), "Rs 0/mg");
   assert.equal(formatDecimal("999.9995"), "1000");
   assert.equal(formatDecimal("1000.100", { useGrouping: true }), "1,000.1");
 });
 test("display rounding leaves measured stock and financial calculations unchanged", () => {
   const line = calculateLine(item, { selling_mode: "amount", requested_amount: "350", selected_unit: "g", unit_price: "3000.00000000" });
-  assert.equal(stockDisplay(line.base_quantity, "g"), "116.667 g");
+  assert.equal(stockDisplay(line.base_quantity, "g"), "116.67 g");
   assert.equal(line.base_quantity, "116.667");
   assert.equal(line.line_total, "350.00");
   const precise = "1234.567891";
-  assert.equal(stockDisplay(precise, "g"), "1.235 kg");
+  assert.equal(stockDisplay(precise, "g"), "1.23 kg");
   assert.equal(precise, "1234.567891");
+});
+
+test("display decimals cap at two places with exact half-up rounding", () => {
+  assert.equal(formatDecimal("12.345"), "12.35");
+  assert.equal(formatDecimal("-12.345"), "-12.35");
+  assert.equal(formatDecimal("999.999", { useGrouping: true }), "1,000");
+  assert.equal(formatDecimal("1.23456789", { maximumFractionDigits: 8 }), "1.23");
+  assert.equal(formatRate("1234.56789", "kg"), "Rs 1,234.57/kg");
+  assert.equal(formatDecimal("15.4"), "15.4");
+  assert.equal(formatDecimal("15.000000"), "15");
 });

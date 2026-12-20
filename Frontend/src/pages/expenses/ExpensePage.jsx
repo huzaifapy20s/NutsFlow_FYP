@@ -52,7 +52,7 @@ export default function ExpensePage() {
   );
   const [expenseModalOpen, setExpenseModalOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
-  const [sort, setSort] = useState("id:asc");
+  const [sort, setSort] = useState("id:desc");
   const listing = useServerList("/api/expenses", { search: searchTerm, sort_by: sort.split(":")[0], sort_order: sort.split(":")[1] });
   const expenses = listing.rows;
   const filteredExpenses = listing.rows;
@@ -115,7 +115,7 @@ export default function ExpensePage() {
       </div>
 
       <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
-        <SearchToolbar value={searchTerm} onChange={setSearchTerm} placeholder="Search expense, date or reference..." count={listing.pagination?.total_records} sort={sort} onSort={setSort} sortOptions={[["id:asc","Record order"],["date:desc","Latest first"],["amount:desc","Highest amount"]]}><button type="button" className="primary-btn" onClick={() => setExpenseModalOpen(true)}><Plus size={14} />Add Expense</button></SearchToolbar>
+        <SearchToolbar value={searchTerm} onChange={setSearchTerm} placeholder="Search expense, date or reference..." count={listing.pagination?.total_records} sort={sort} onSort={setSort} sortOptions={[["id:desc","Latest first"],["id:asc","Oldest first"],["date:desc","Latest date"],["amount:desc","Highest amount"]]}><button type="button" className="primary-btn" onClick={() => setExpenseModalOpen(true)}><Plus size={14} />Add Expense</button></SearchToolbar>
         <ListFeedback list={listing} />
         {listing.error || (loading && !filteredExpenses.length) ? null : filteredExpenses.length > 0 ? (
           <div className="">
@@ -137,7 +137,7 @@ export default function ExpensePage() {
                   >
                     <td className="px-5 py-4 align-middle text-slate-500">
                       <span className="inline-flex h-7 min-w-7 items-center justify-center rounded-full border border-slate-200 bg-slate-50 px-2 text-xs font-semibold text-slate-600">
-                        {listing.offset + index + 1}
+                        {(listing.pagination?.total_records ?? listing.rows.length) - listing.offset - index}
                       </span>
                     </td>
                     <td className="px-5 py-4 align-middle">

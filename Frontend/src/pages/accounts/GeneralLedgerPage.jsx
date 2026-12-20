@@ -427,7 +427,7 @@ export default function GeneralLedgerPage() {
             <SearchToolbar value={transactionSearchTerm} onChange={setTransactionSearchTerm} placeholder="Search date, reference or amount..." count={listing.pagination?.total_records}><button type="button" className="primary-btn" disabled={!account} onClick={openJournalModal}><NotebookPen size={14} />Journal Entry</button></SearchToolbar>
             <ListFeedback list={listing} />
             <div className="">
-              <ResponsiveTable><table className="w-full text-left text-sm">
+              <ResponsiveTable className="record-list-scroll"><table className="w-full text-left text-sm">
                 <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-[0.12em] text-slate-500">
                   <tr>
                     <th className="px-5 py-3 font-semibold">#</th>
@@ -487,7 +487,7 @@ export default function GeneralLedgerPage() {
                           className="bg-white transition hover:bg-slate-50/80"
                         >
                           <td className="px-5 py-4 text-slate-400">
-                            {listing.offset + index + 1}
+                            {(listing.pagination?.total_records ?? listing.rows.length) - listing.offset - index}
                           </td>
                           <td className="whitespace-nowrap px-5 py-4 font-medium text-slate-700">
                             {isOpening ? "Opening" : formatDate(entry.date)}

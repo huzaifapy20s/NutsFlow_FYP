@@ -62,7 +62,7 @@ export default function CustomerPage() {
   const [searchTerm, setSearchTerm] = useState("");
   const undoTimerRef = useRef(null);
 
-  const [sort, setSort] = useState("id:asc");
+  const [sort, setSort] = useState("id:desc");
   const listing = useServerList("/api/customers", { search: searchTerm, sort_by: sort.split(":")[0], sort_order: sort.split(":")[1] });
   const customers = listing.rows;
   const filteredCustomers = customers;
@@ -259,7 +259,7 @@ export default function CustomerPage() {
       ) : null}
 
       <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <SearchToolbar value={searchTerm} onChange={value => { setSearchTerm(value); setActiveActionItem(null); }} placeholder="Search customers, phone, email..." count={listing.pagination?.total_records} sort={sort} onSort={setSort} sortOptions={[["id:asc","Record order"],["name:asc","Name A-Z"],["balance:desc","Highest balance"]]}>
+        <SearchToolbar value={searchTerm} onChange={value => { setSearchTerm(value); setActiveActionItem(null); }} placeholder="Search customers, phone, email..." count={listing.pagination?.total_records} sort={sort} onSort={setSort} sortOptions={[["id:desc","Latest first"],["id:asc","Oldest first"],["name:asc","Name A-Z"],["balance:desc","Highest balance"]]}>
           <button type="button" className="primary-btn" onClick={handleOpenCreateModal}><Plus size={14} />Add Customer</button>
         </SearchToolbar>
         <ListFeedback list={listing} />
@@ -285,7 +285,7 @@ export default function CustomerPage() {
                     <tr key={customer.id || index} className="group transition hover:bg-[#ffcf83]/[0.08]">
                       <td className="px-5 py-4 align-middle">
                         <span className="inline-flex h-8 min-w-8 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs font-bold tabular-nums text-slate-600 group-hover:border-[#ffcf83]/70 group-hover:bg-white">
-                          #{listing.offset + index + 1}
+                          #{(listing.pagination?.total_records ?? listing.rows.length) - listing.offset - index}
                         </span>
                       </td>
                       <td className="px-5 py-4 align-middle">

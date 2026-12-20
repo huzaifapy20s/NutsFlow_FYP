@@ -101,7 +101,7 @@ Captured before implementation for five existing screens; final captures cover a
 | Dashboard | [Before](docs/ui-review/before/dashboard.png) | [After](docs/ui-review/after/dashboard-1366.png) | [Mobile](docs/ui-review/after/dashboard-390.png) |
 | Stock Report | [Before](docs/ui-review/before/reports-stock.png) | [After](docs/ui-review/after/reports-stock-1366.png) | [Mobile](docs/ui-review/after/reports-stock-390.png) |
 
-Also see [collapsed Items](docs/ui-review/after/items-1366-collapsed.png), [POS](docs/ui-review/after/sales-pos-1366.png), [bill receipt](docs/ui-review/after/bills-1-1366.png), [purchase editor](docs/ui-review/after/purchase-twelve-lines-1366.png), [mobile purchase editor](docs/ui-review/after/purchase-twelve-lines-390.png), and the machine-readable [304-check results](docs/ui-review/after/measurements.json).
+Also see [collapsed Items](docs/ui-review/after/items-1366-collapsed.png), [POS](docs/ui-review/after/sales-pos-1366.png), [bill receipt](docs/ui-review/after/bills-1-1366.png), [purchase editor](docs/ui-review/after/purchase-twelve-lines-1366.png), [mobile purchase editor](docs/ui-review/after/purchase-twelve-lines-390.png), and the machine-readable [latest POS responsive results](docs/ui-review/after/pos-measurements.json).
 
 ## Files created for this redesign
 
@@ -176,3 +176,7 @@ PostgreSQL verification needs permission to create/drop isolated test schemas in
 - Backend tests/smoke checks emit existing SQLAlchemy legacy-query and configured short JWT-secret warnings. Secrets were not changed by a UI task.
 - The pre-existing `financial_accounts.account_type` column mismatch for the ASSET enum remains as documented in `VARIANTS_IMPLEMENTATION.md`; this redesign does not change account types or the database schema.
 - Headless Chrome verifies the stated layouts and interactions. Physical thermal-printer output and real mobile assistive-technology testing were not performed.
+
+### POS spacing follow-up
+
+Removed the idle ?Ready for the next item? panel. The current bill now begins directly below search when no item is selected; selecting an item still opens the inline editor. Removed the unused placeholder CSS and icon import. Frontend lint and production build passed; the updated POS passed 16 viewport/sidebar checks. The earlier complete ERP matrix remains the 304-check run described above.

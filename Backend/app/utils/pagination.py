@@ -29,12 +29,12 @@ def search_query(query, columns, term=None):
 
 def sort_query(query, columns, default="id"):
     key = request.args.get("sort_by", default)
-    direction = request.args.get("sort_order", "asc")
+    direction = request.args.get("sort_order", "desc" if key == "id" else "asc")
     if key not in columns or direction not in ("asc", "desc"):
         raise ValueError("Choose a supported sort_by and sort_order (asc or desc).")
     column = columns[key]
     ordering = column.desc() if direction == "desc" else column.asc()
-    return query.order_by(None).order_by(ordering, columns["id"].asc())
+    return query.order_by(None).order_by(ordering, columns["id"].desc() if direction == "desc" or key == "parent" else columns["id"].asc())
 
 
 def query_response(query, serializer, *, sorts, summary=None, message="Records fetched successfully."):
@@ -71,7 +71,11 @@ def ledger_response(data, message=""):
             "total_credit": str(sum((Decimal(row["credit"]) for row in rows), Decimal("0"))),
             "closing_balance": max(rows, key=lambda row: positions[row["id"]])["balance"] if rows else "0", "records": len(rows)}
         all_totals = totals(original)
-        rows, pagination, filtered = paginate_records(original, summary=totals,
+        # Balances are calculated chronologically by the ledger services.
+        # Reverse only presentation, before slicing pages, so the newest entry
+        # appears first without changing any historical running balance.
+        display_rows = list(reversed(original)) if not request.args.get("sort_by") else original
+        rows, pagination, filtered = paginate_records(display_rows, summary=totals,
             sorts={"date": lambda row: str(row.get("date", "")), "debit": lambda row: Decimal(row["debit"]), "credit": lambda row: Decimal(row["credit"])})
         result = {**data, **all_totals, "ledger_entries": rows, "filtered_debit": filtered["total_debit"],
             "filtered_credit": filtered["total_credit"], "filtered_closing_balance": filtered["closing_balance"]}

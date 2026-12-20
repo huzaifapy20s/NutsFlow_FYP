@@ -784,7 +784,7 @@ export default function BillDetailView() {
                           <span className="nf-item-name">{item.item_name}</span>
                           {item.sku && <span className="nf-item-sub">{item.sku}</span>}
                         </td>
-                        <td className="nf-col-qty" title={`${quantity.exactValue} ${quantity.unit}`}>
+                        <td className="nf-col-qty" title={`${quantity.value} ${quantity.unit}`}>
                           <span className="nf-cell-number">{quantity.value}</span><span className="nf-cell-unit">{quantity.unit}</span>
                         </td>
                         <td className="nf-col-rate" title={`${item.unit_price}/${item.pricing_unit}`}>

@@ -11,6 +11,7 @@ from sqlalchemy.orm import joinedload, selectinload
 
 from app.models import (db, Item, Category, ParentProduct, ProductVariety, QualityGrade, SkuIdentifier,
                         Customer, Supplier, Sale, Purchase, Expense, ChartOfAccount, FinancialAccount, StockMovement)
+from app.auth.decorators import can_view_costs
 from app.services.catalog_service import CatalogService, MODELS
 from app.services.uom_service import money
 from app.utils.api_response import error_response, success_response
@@ -94,13 +95,14 @@ def invoice_listing(model):
         query = query.filter(model.payment_status == status)
     party_id = request.args.get("customer_id" if sale else "supplier_id")
     if party_id: query = query.filter((model.customer_id if sale else model.supplier_id) == parse_int(party_id, "party_id"))
-    summary = {"records": query.count(), "total_amount": total(query, model.total_amount), "paid_amount": total(query, model.paid_amount), "balance_due": total(query, model.balance_due), "with_due": query.filter(model.balance_due > 0).count(), "paid_records": query.filter(model.balance_due <= 0).count()}
+    summary_query = query if sale else query.filter(Purchase.purchase_status == "completed")
+    summary = {"records": query.count(), "total_amount": total(summary_query, model.total_amount), "paid_amount": total(summary_query, model.paid_amount), "balance_due": total(summary_query, model.balance_due), "with_due": summary_query.filter(model.balance_due > 0).count(), "paid_records": summary_query.filter(model.balance_due <= 0).count()}
     def serialize(row):
         party = row.customer if sale else row.supplier
         return {"id": row.id, "invoice_number": row.invoice_number, "sale_date" if sale else "purchase_date": getattr(row, "sale_date" if sale else "purchase_date").isoformat(),
             "customer_name" if sale else "supplier_name": getattr(party, label) if party else "Walk-in Customer",
             **{key: str(getattr(row, key)) for key in ("total_amount", "paid_amount", "balance_due")}, "payment_status": row.payment_status.value,
-            **({"sale_status": row.sale_status.value} if sale else {})}
+            **({"sale_status": row.sale_status.value} if sale else {"purchase_status": row.purchase_status.value})}
     return query_response(query.options(joinedload(relation)), serialize, summary=summary,
         sorts={"id": model.id, "invoice_number": model.invoice_number, "date": date_column, "total_amount": model.total_amount, "balance_due": model.balance_due, "name": getattr(party_model, label)})
 
@@ -110,6 +112,8 @@ def _listing(resource):
         from app.api.item_routes import serialize_item
         query = item_query()
         summary = item_summary(query)
+        if not can_view_costs():
+            summary.pop("inventory_value", None)
         query = query.options(joinedload(Item.parent_product).joinedload(ParentProduct.category), joinedload(Item.variety), joinedload(Item.grade), selectinload(Item.sku_identifiers))
         return query_response(query, serialize_item, summary=summary,
             sorts={"id": Item.id, "name": Item.item_name, "sku": Item.sku, "stock": Item.stock_quantity, "price": Item.sale_price, "parent": ParentProduct.name, "category": Item.category})

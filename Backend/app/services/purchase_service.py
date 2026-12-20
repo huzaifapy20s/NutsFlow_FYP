@@ -10,6 +10,10 @@ from app.services.transaction_service import atomic_commerce, lock_items
 from app.utils.validators import parse_decimal, parse_int, require_fields
 
 
+from app.services.pricing_service import change_price
+from app.services.uom_service import factor, decimal_value
+
+
 class PurchaseService:
     @staticmethod
     def _build_lines(rows):
@@ -23,6 +27,10 @@ class PurchaseService:
             item = locked.get(parse_int(row["item_id"], "item_id"))
             if not item or not item.is_sellable:
                 raise LookupError("One or more items were not found or inactive.")
+            if "sale_price" in row:
+                if "expected_sale_price" not in row or decimal_value(row["expected_sale_price"], zero=True) != item.sale_price:
+                    raise ValueError("Selling price changed. Reload the item and review the purchase before saving.")
+                decimal_value(row["sale_price"], "sale_price", zero=True)
             values = calculate_line(item, row, purchase=True)
             lines.append(PurchaseItem(item_id=item.id, quantity=values["quantity"],
                 purchase_rate=values["rate"], unit_cost=Decimal("0"),
@@ -32,7 +40,60 @@ class PurchaseService:
         return sum((line.line_total for line in lines), Decimal("0")), lines
 
     @staticmethod
-    def _populate(purchase, payload, user_id):
+    def acquisition_costs(lines, discount, tax):
+        subtotal = sum((line.line_total for line in lines), Decimal("0"))
+        total = money(subtotal - discount + tax)
+        if subtotal <= 0 or total < 0:
+            raise ValueError("Discount cannot exceed subtotal plus tax; purchase subtotal must be positive.")
+        return total, [(line.line_total * total / subtotal / line.quantity).quantize(COST_QUANTUM) for line in lines]
+
+    @staticmethod
+    def preview(payload):
+        """Read-only estimate using the same landed-cost and WAC functions as posting."""
+        from types import SimpleNamespace
+        from app.models import Item, StockMovement
+        rows = payload.get("purchase_items")
+        if not isinstance(rows, list) or not rows:
+            raise ValueError("Select an item and enter its quantity and purchase rate.")
+        ids = [parse_int(row.get("item_id"), "item_id") for row in rows]
+        items = {item.id: item for item in Item.query.filter(Item.id.in_(ids)).all()}
+        reliable_ids = {id_ for (id_,) in db.session.query(StockMovement.item_id).filter(StockMovement.item_id.in_(ids)).distinct().all()}
+        lines = []
+        for row, item_id in zip(rows, ids):
+            item = items.get(item_id)
+            if not item or not item.is_sellable:
+                raise LookupError("Item not found or inactive.")
+            values = calculate_line(item, row, purchase=True)
+            lines.append(SimpleNamespace(item=item, **values))
+        _, costs = PurchaseService.acquisition_costs(lines,
+            parse_decimal(payload.get("discount_amount", 0), "discount_amount"),
+            parse_decimal(payload.get("tax_amount", 0), "tax_amount"))
+        projected = {item.id: SimpleNamespace(stock_quantity=item.stock_quantity, average_cost=item.average_cost) for item in items.values()}
+        for line, cost in zip(lines, costs):
+            state = projected[line.item.id]
+            state.average_cost = InventoryService.calculate_new_average_cost(state, line.quantity, cost)
+            state.stock_quantity += line.quantity
+        result = []
+        for index, (row, line) in enumerate(zip(rows, lines)):
+            item = line.item
+            unit = item.sale_pricing_unit
+            average = projected[item.id].average_cost * factor(unit, item.unit)
+            sale = decimal_value(row.get("sale_price", item.sale_price), "sale_price", zero=True)
+            buying = line.rate / factor(line.pricing_unit, item.unit) * factor(unit, item.unit)
+            profit = sale - average
+            if item.stock_quantity > 0 and item.id not in reliable_ids:
+                result.append(dict(row_index=row.get("row_index", index), item_id=item.id, unit=unit,
+                    average_cost=None, gross_profit=None, below_purchase_rate=sale <= buying, profit_status="unavailable"))
+                continue
+            result.append(dict(row_index=row.get("row_index", index), item_id=item.id, unit=unit,
+                average_cost=str(average), gross_profit=str(profit), below_purchase_rate=sale <= buying,
+                profit_status="profit" if profit > 0 else "loss" if profit < 0 else "break_even"))
+        return result
+
+    @staticmethod
+    def _populate(purchase, payload, user_id, preserve_purchase_prices=()):
+        if payload.get("purchase_status", "completed") != "completed":
+            raise ValueError("Only completed purchases can be posted. Draft or cancelled purchases cannot update stock or prices.")
         supplier_id = payload.get("supplier_id", purchase.supplier_id)
         supplier = db.session.get(Supplier, parse_int(supplier_id, "supplier_id"))
         if not supplier or not supplier.is_active:
@@ -41,7 +102,7 @@ class PurchaseService:
         discount = parse_decimal(payload.get("discount_amount", purchase.discount_amount or 0), "discount_amount")
         tax = parse_decimal(payload.get("tax_amount", purchase.tax_amount or 0), "tax_amount")
         paid = parse_decimal(payload.get("paid_amount", purchase.paid_amount or 0), "paid_amount")
-        total = money(subtotal - discount + tax)
+        total, costs = PurchaseService.acquisition_costs(lines, discount, tax)
         if total < 0:
             raise ValueError("Discount cannot exceed subtotal plus tax.")
         if paid > total:
@@ -57,8 +118,8 @@ class PurchaseService:
             if account.current_balance < paid:
                 raise ValueError("Insufficient balance in the selected payment account.")
         # Landed WAC includes invoice discount/tax, allocated by line value.
-        for line in lines:
-            line.unit_cost = (line.line_total * total / subtotal / line.quantity).quantize(COST_QUANTUM)
+        for line, cost in zip(lines, costs):
+            line.unit_cost = cost
         purchase.supplier = supplier
         purchase.payment_account = account
         purchase.subtotal, purchase.discount_amount, purchase.tax_amount = subtotal, discount, tax
@@ -72,6 +133,13 @@ class PurchaseService:
         db.session.add(purchase)
         db.session.flush()
         InventoryService.apply_purchase_stock(purchase, lines, user_id)
+        for row, line in zip(payload["purchase_items"], lines):
+            item = line.item
+            rate = line.purchase_rate / factor(line.pricing_unit, item.unit) * factor(item.purchase_pricing_unit, item.unit)
+            if item.id not in preserve_purchase_prices:
+                change_price(item, "purchase", rate, "purchase", user_id, purchase.id, force=True)
+            if "sale_price" in row:
+                change_price(item, "sale", row["sale_price"], "purchase", user_id, purchase.id)
         if account:
             account.current_balance -= paid
         supplier.opening_balance += purchase.balance_due
@@ -88,10 +156,21 @@ class PurchaseService:
 
     @staticmethod
     def _reverse(purchase, user_id):
+        if purchase.purchase_status == "cancelled":
+            raise ValueError("This purchase has already been cancelled.")
         if purchase.supplier_payments:
             raise ValueError("Reverse linked supplier payments before editing or deleting this purchase.")
         InventoryService.reverse_purchase_stock(purchase, user_id)
-        AccountingService.reverse_purchase_entry(purchase)
+        from app.models import PriceChange
+        for item_id in {line.item_id for line in purchase.purchase_items}:
+            item = next(line.item for line in purchase.purchase_items if line.item_id == item_id)
+            for kind in ("purchase", "sale"):
+                last = PriceChange.query.filter_by(item_id=item_id, kind=kind).order_by(PriceChange.id.desc()).first()
+                if last and last.source == "purchase" and last.reference_id == purchase.id and last.old_rate is not None:
+                    first = PriceChange.query.filter_by(item_id=item_id, kind=kind, source="purchase", reference_id=purchase.id).order_by(PriceChange.id).first()
+                    change_price(item, kind, first.old_rate, "purchase reversal", user_id, purchase.id)
+
+        AccountingService.reverse_purchase_entry(purchase, user_id)
         purchase.supplier.opening_balance -= purchase.balance_due
         if purchase.payment_account:
             purchase.payment_account.current_balance += purchase.paid_amount
@@ -107,10 +186,38 @@ class PurchaseService:
             raise ValueError("purchase_items must be a non-empty list.")
         lock_items([line.item_id for line in purchase.purchase_items] + [row["item_id"] for row in rows])
         old_identity = {line.item_id: {name: getattr(line, name) for name in snapshot(line.item)} for line in purchase.purchase_items}
+        # Validate the user's snapshot before reversal changes any live rates.
+        for row in rows:
+            if "sale_price" in row:
+                current = next((line.item for line in purchase.purchase_items if line.item_id == int(row["item_id"])), None)
+                if current is None:
+                    from app.models import Item
+                    current = db.session.get(Item, int(row["item_id"]))
+                if current and ("expected_sale_price" not in row or decimal_value(row["expected_sale_price"], zero=True) != current.sale_price):
+                    raise ValueError("Selling price changed. Reload the item and review the purchase before saving.")
+        from app.models import PriceChange
+        preserve_purchase_prices = set()
+        preserved_sales = {}
+        for line in purchase.purchase_items:
+            last = PriceChange.query.filter_by(item_id=line.item_id, kind="purchase").order_by(PriceChange.id.desc()).first()
+            if not last or last.source != "purchase" or last.reference_id != purchase.id:
+                preserve_purchase_prices.add(line.item_id)
+            if not any(int(row["item_id"]) == line.item_id and "sale_price" in row for row in rows):
+                preserved_sales[line.item_id] = (line.item, line.item.sale_price)
         PurchaseService._reverse(purchase, user_id)
+        for item, value in preserved_sales.values():
+            change_price(item, "sale", value, "purchase edit", user_id, purchase.id)
+        # Reversal can restore this purchase's prior price. The snapshot above
+        # was validated under the same locks, so use the post-reversal rate.
+        rows = [dict(row) for row in rows]
+        for row in rows:
+            if "sale_price" in row:
+                from app.models import Item
+                row["expected_sale_price"] = str(db.session.get(Item, int(row["item_id"])).sale_price)
+        payload = {**payload, "purchase_items": rows}
         purchase.purchase_items.clear()
         db.session.flush()
-        PurchaseService._populate(purchase, payload, user_id)
+        PurchaseService._populate(purchase, payload, user_id, preserve_purchase_prices)
         for line in purchase.purchase_items:
             for name, value in old_identity.get(line.item_id, {}).items(): setattr(line, name, value)
         db.session.commit()
@@ -124,7 +231,7 @@ class PurchaseService:
             raise LookupError("Purchase not found.")
         lock_items([line.item_id for line in purchase.purchase_items])
         PurchaseService._reverse(purchase, user_id or purchase.created_by_id)
-        db.session.delete(purchase)
+        purchase.purchase_status = "cancelled"
         db.session.commit()
 
     @staticmethod
@@ -156,6 +263,7 @@ class PurchaseService:
             "paid_amount": str(purchase.paid_amount),
             "balance_due": str(purchase.balance_due),
             "payment_status": purchase.payment_status.value,
+            "purchase_status": purchase.purchase_status.value,
             "purchase_items": [
                 {
                     **serialize_line(item),

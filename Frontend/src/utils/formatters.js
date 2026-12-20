@@ -8,7 +8,8 @@ export function formatCurrency(value) {
 }
 
 // Presentation rounding only. Never write these shortened values into a bill.
-export function formatDecimal(value, { maximumFractionDigits = 3, useGrouping = false } = {}) {
+export function formatDecimal(value, { maximumFractionDigits = 2, useGrouping = false } = {}) {
+  maximumFractionDigits = Math.min(2, Math.max(0, Math.trunc(Number(maximumFractionDigits)) || 0));
   let text = String(value ?? "0");
   if (!/^-?\d+(\.\d*)?$/.test(text)) {
     const number = Number(text);
@@ -33,7 +34,7 @@ export function formatInputDecimal(value) {
 }
 
 export function formatRate(value, unit, { currency = true } = {}) {
-  const number = formatDecimal(value, { maximumFractionDigits: 8, useGrouping: true });
+  const number = formatDecimal(value, { maximumFractionDigits: 2, useGrouping: true });
   return `${currency ? "Rs " : ""}${number}${unit ? "/" + unit : ""}`;
 }
 

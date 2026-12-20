@@ -1,10 +1,11 @@
+import ItemHistoryModal from "../../components/ItemHistoryModal";
 import ModalFrame from "../../components/common/ModalFrame";
 import useServerList from "../../hooks/useServerList";
 import SearchToolbar from "../../components/common/SearchToolbar";
 import Pagination from "../../components/common/Pagination";
 import ListFeedback from "../../components/common/ListFeedback";
 import SkuText from "../../components/common/SkuText";
-import { stockSummary, averageCostDisplay } from "../../utils/presentation";
+import { stockSummary } from "../../utils/presentation";
 import ResponsiveTable from "../../components/common/ResponsiveTable";
 import CompactPageHeader from "../../components/common/CompactPageHeader";
 import CompactStatsCard from "../../components/common/CompactStatsCard";
@@ -49,15 +50,6 @@ function StockStatus({ stock, threshold }) {
   return <span className={`status-badge ${low ? "status-due" : "status-good"}`}>{quantity <= 0 ? "Out of stock" : low ? "Low" : "Available"}</span>;
 }
 
-function DetailBlock({ label, value }) {
-  return (
-    <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
-      <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">{label}</p>
-      <p className="mt-1 text-sm font-semibold text-slate-950">{value}</p>
-    </div>
-  );
-}
-
 export default function ItemPage() {
   const dispatch = useDispatch();
   const location = useLocation();
@@ -72,7 +64,7 @@ export default function ItemPage() {
   const admin = useSelector(state => state.auth.user?.role) === "admin";
   const [filters, setFilters] = useState(() => ({ parent_product_id: new URLSearchParams(location.search).get("parent_product_id") || "", status: new URLSearchParams(location.search).get("status") || "active" }));
   const [grouped, setGrouped] = useState(false);
-  const [sort, setSort] = useState("id:asc");
+  const [sort, setSort] = useState("id:desc");
   const listing = useServerList("/api/items", { ...filters, search: searchTerm, sort_by: grouped ? "parent" : sort.split(":")[0], sort_order: grouped ? "asc" : sort.split(":")[1] });
   const safeItems = listing.rows;
   const filteredItems = listing.rows;
@@ -82,9 +74,6 @@ export default function ItemPage() {
   const totalInventoryValue = listing.summary.inventory_value || "0";
   const lowStockCount = listing.summary.low_stock_count || 0;
   const categoryCount = listing.summary.category_count || 0;
-  const movementList = useServerList(selectedItem ? `/api/items/${selectedItem.id}/movements` : null, {}, { enabled: Boolean(selectedItem) });
-  const movements = movementList.rows;
-  const movementError = movementList.error;
 
   const clearUndo = () => {
     if (undoTimerRef.current) {
@@ -204,7 +193,7 @@ export default function ItemPage() {
       ) : null}
 
       <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <SearchToolbar value={searchTerm} onChange={value => { setSearchTerm(value); setActiveActionItem(null); }} placeholder="Search item, SKU, variety or grade..." count={listing.pagination?.total_records} sort={sort} onSort={setSort} sortOptions={[["id:asc","Record order"],["name:asc","Name A-Z"],["sku:asc","SKU A-Z"],["stock:desc","Highest stock"]]}>
+        <SearchToolbar value={searchTerm} onChange={value => { setSearchTerm(value); setActiveActionItem(null); }} placeholder="Search item, SKU, variety or grade..." count={listing.pagination?.total_records} sort={sort} onSort={setSort} sortOptions={[["id:desc","Latest first"],["id:asc","Oldest first"],["name:asc","Name A-Z"],["sku:asc","SKU A-Z"],["stock:desc","Highest stock"]]}>
           <Link to="/catalog" className="secondary-btn">Catalog</Link><button type="button" className="primary-btn" disabled={!admin} onClick={handleOpenCreateModal}><Plus size={14} />Add Item</button>
         </SearchToolbar>
         <div className="filter-bar"><VariantFilters value={filters} onChange={setFilters} inventory /><label className="flex items-center gap-2"><input type="checkbox" checked={grouped} onChange={event => setGrouped(event.target.checked)} />Group by parent product</label></div>
@@ -218,7 +207,8 @@ export default function ItemPage() {
                   <th className="px-5 py-3 font-semibold">Item</th>
                   <th className="px-5 py-3 font-semibold">Category</th>
                   <th className="px-5 py-3 font-semibold">Stock</th>
-                  <th className="px-5 py-3 text-right font-semibold">Avg. Cost</th>
+                  <th className="px-5 py-3 text-right font-semibold">Purchase Price</th>
+                  <th className="px-5 py-3 text-right font-semibold">Average Cost</th>
                   <th className="px-5 py-3 text-right font-semibold">Sale Price</th>
                   <th className="w-[130px] px-5 py-3 text-right font-semibold">Actions</th>
                 </tr>
@@ -226,11 +216,11 @@ export default function ItemPage() {
               <tbody className="divide-y divide-slate-100 bg-white">
                 {filteredItems.map((item, index) => (
                   <Fragment key={item.id}>
-                  {grouped && (index === 0 || filteredItems[index - 1].parent_product_id !== item.parent_product_id) && <tr className="bg-amber-50/60"><td colSpan={7} className="px-5 py-3 font-semibold">{item.parent_product_name || item.item_name}<span className="ml-3 text-xs font-normal text-slate-500">{stockSummary(listing.summary.parent_stock?.[item.parent_product_id])}</span></td></tr>}
+                  {grouped && (index === 0 || filteredItems[index - 1].parent_product_id !== item.parent_product_id) && <tr className="bg-amber-50/60"><td colSpan={8} className="px-5 py-3 font-semibold">{item.parent_product_name || item.item_name}<span className="ml-3 text-xs font-normal text-slate-500">{stockSummary(listing.summary.parent_stock?.[item.parent_product_id])}</span></td></tr>}
                   <tr key={item.id || index} className="group transition hover:bg-[#ffcf83]/[0.08]">
                     <td className="px-5 py-4 align-middle">
                       <span className="inline-flex h-8 min-w-8 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs font-bold tabular-nums text-slate-600 group-hover:border-[#ffcf83]/70 group-hover:bg-white">
-                        #{listing.offset + index + 1}
+                        #{(listing.pagination?.total_records ?? listing.rows.length) - listing.offset - index}
                       </span>
                     </td>
                     <td className="px-5 py-4 align-middle">
@@ -261,7 +251,10 @@ export default function ItemPage() {
                       </div>
                     </td>
                     <td className="px-5 py-4 text-right align-middle font-semibold tabular-nums text-slate-700">
-                      {averageCostDisplay(item)}
+                      {admin ? formatRate(item.purchase_price, item.purchase_pricing_unit) : "Restricted"}
+                    </td>
+                    <td className="px-5 py-4 text-right align-middle font-semibold tabular-nums text-slate-700">
+                      {admin ? item.average_cost_display == null ? "\u2014" : formatRate(item.average_cost_display, item.cost_display_unit) : "Restricted"}
                     </td>
                     <td className="px-5 py-4 text-right align-middle font-semibold tabular-nums text-slate-950">
                       {formatRate(item.sale_price, item.sale_pricing_unit)}
@@ -392,45 +385,7 @@ export default function ItemPage() {
         </ModalFrame>
       ) : null}
 
-      {selectedItem ? (
-        <ModalFrame label="Variant details" onClose={handleCloseView}>
-          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl">
-            <div className="h-1.5 w-full" style={{ backgroundColor: accentColor }} />
-            <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-6 py-5">
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Item Details</p>
-                <h3 className="mt-2 text-xl font-bold tracking-tight text-slate-950">{selectedItem.item_name}</h3>
-                <p className="mt-1 text-sm text-slate-500">Complete product information and inventory thresholds.</p>
-              </div>
-              <button
-                type="button"
-                className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-950"
-                onClick={handleCloseView}
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className="grid gap-4 p-6 sm:grid-cols-2">
-              <DetailBlock label="Item" value={selectedItem.item_name} />
-              <DetailBlock label="SKU" value={selectedItem.sku || "-"} />
-              <DetailBlock label="Parent product" value={selectedItem.parent_product_name || "-"} />
-              <DetailBlock label="Variety / grade" value={`${selectedItem.variety_name || "Unspecified"} / ${selectedItem.grade_name || "Unspecified"}`} />
-              <DetailBlock label="Inventory value" value={formatCurrency(selectedItem.inventory_value)} />
-              <DetailBlock label="Category" value={selectedItem.category || "-"} />
-              <DetailBlock label="Unit" value={selectedItem.unit || "-"} />
-              <DetailBlock label="Stock Quantity" value={stockDisplay(selectedItem.stock_quantity, selectedItem.unit)} />
-              <DetailBlock label="Average Cost" value={averageCostDisplay(selectedItem)} />
-              <DetailBlock label="Sale Price" value={`${formatCurrency(selectedItem.sale_price)}/${selectedItem.sale_pricing_unit}`} />
-              <DetailBlock label="Low Stock Threshold" value={stockDisplay(selectedItem.low_stock_threshold, selectedItem.unit)} />
-            </div>
-            <div className="border-t border-slate-200 p-6"><h4 className="mb-3 text-sm font-semibold">Variant stock movement history</h4>
-              {movementError && <p className="text-sm text-rose-700">{movementError}</p>}
-              <div className="text-xs">{movements.map(row => <div key={row.id} className="flex justify-between gap-3 border-b border-slate-100 py-2"><span>{row.movement_type} &middot; {row.note}</span><strong className="whitespace-nowrap">{stockDisplay(row.quantity, row.unit)}</strong></div>)}</div><Pagination pagination={movementList.pagination} onPageChange={movementList.setPage} loading={movementList.loading} label="Stock movements" />
-            </div>
-          </div>
-        </ModalFrame>
-      ) : null}
+      {selectedItem && <ItemHistoryModal item={selectedItem} onClose={handleCloseView} admin={admin} />}
     </div>
   );
 }

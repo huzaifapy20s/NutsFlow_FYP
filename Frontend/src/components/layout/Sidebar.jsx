@@ -16,7 +16,6 @@ const navItems = [
   { to: "/expenses", label: "Expenses", icon: Wallet },
   { to: "/accounts", label: "Accounts", icon: Landmark },
   { to: "/reports/profit-loss", label: "Profit & Loss", icon: BarChart3 },
-  { to: "/reports/income-statement", label: "Income Statement", icon: TrendingUp },
   { to: "/reports/sales", label: "Sales Report", icon: BarChart3 },
   { to: "/reports/stock", label: "Stock Report", icon: BarChart3 },
   { to: "/reports/products", label: "Product Analysis", icon: TrendingUp },

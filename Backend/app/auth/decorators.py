@@ -21,3 +21,13 @@ def role_required(*allowed_roles):
         return wrapper
 
     return decorator
+
+def can_view_costs():
+    """Internal services are trusted; HTTP cost disclosure requires an admin JWT."""
+    from flask import has_request_context
+    if not has_request_context():
+        return True
+    try:
+        return get_jwt().get("role") == "admin"
+    except RuntimeError:
+        return False

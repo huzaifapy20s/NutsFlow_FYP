@@ -7,7 +7,7 @@ from flask_jwt_extended import get_jwt_identity, jwt_required
 from app.models import ParentProduct, SkuChange, Item, StockMovement, MovementType, ReferenceType, db
 from app.services.sku_service import generate_sku, register_sku
 from app.services.catalog_service import CatalogService, metadata
-from app.auth.decorators import role_required
+from app.auth.decorators import role_required, can_view_costs
 from sqlalchemy.exc import IntegrityError
 from app.services.uom_service import configuration, decimal_value, to_base, money, COST_QUANTUM, FACTORS, factor
 from app.services.transaction_service import atomic_commerce, lock_items
@@ -16,6 +16,8 @@ from app.utils.api_response import error_response, success_response
 from app.utils.validators import require_fields, parse_int
 from app.services.listing_service import listing_response
 from app.utils.pagination import query_response
+
+from app.services.pricing_service import change_price, pricing_details
 
 item_bp = Blueprint("item_bp", __name__)
 
@@ -27,9 +29,14 @@ def serialize_item(item):
     data.update({name: str(getattr(item, name)) for name in (
         "average_cost", "sale_price", "purchase_price", "stock_quantity", "low_stock_threshold", "weight_precision")})
     data.update(metadata(item))
+    if can_view_costs():
+        data.update(pricing_details(item))
     data["sku_aliases"] = [identifier.sku for identifier in item.sku_identifiers]
     data["inventory_value"] = str(money(item.stock_quantity * item.average_cost))
     data.update(base_unit=item.unit, is_weight_based=item.unit == "g", is_low_stock=item.is_low_stock)
+    if not can_view_costs():
+        for key in ("purchase_price", "average_cost", "inventory_value"):
+            data.pop(key, None)
     return data
 
 
@@ -132,6 +139,8 @@ def _create_item(payload, user_id):
     db.session.add(item)
     db.session.flush()
     register_sku(item)
+    for kind in ("purchase", "sale"):
+        change_price(item, kind, getattr(item, kind + "_price"), "initial", user_id, force=True)
     record_stock_change(item, Decimal("0"), user_id, opening=True)
     db.session.commit()
     return success_response(serialize_item(item), "Item created successfully.", 201)
@@ -179,7 +188,7 @@ def _update_item(item_id, payload, user_id):
             setattr(item, name, payload[name].strip())
     for name in ("sale_price", "purchase_price"):
         if name in payload:
-            setattr(item, name, decimal_value(payload[name], name, zero=True))
+            change_price(item, "purchase" if name == "purchase_price" else "sale", payload[name], "manual", user_id)
     if "average_cost" in payload:
         cost = decimal_value(payload["average_cost"], "average_cost", zero=True).quantize(COST_QUANTUM)
         if "stock_unit" not in payload and payload.get("unit") in FACTORS:
@@ -250,7 +259,7 @@ def sku_history(item_id):
 
 
 @item_bp.get("/<int:item_id>/movements")
-@jwt_required()
+@role_required("admin")
 def item_movements(item_id):
     if request.args.get("lookup") != "true":
         try:
@@ -265,3 +274,75 @@ def item_movements(item_id):
         "unit": row.item.unit, "unit_cost": str(row.unit_cost) if row.unit_cost is not None else None,
         "reference_type": row.reference_type.value, "reference_id": row.reference_id, "note": row.note,
         "created_at": row.created_at.isoformat()} for row in StockMovement.query.filter_by(item_id=item_id).order_by(StockMovement.id.desc()).all()])
+
+
+@item_bp.get("/<int:item_id>/history/<kind>")
+@role_required("admin")
+def item_history(item_id, kind):
+    from sqlalchemy import case, func
+    from sqlalchemy.orm import joinedload
+    from app.models import PriceChange, PurchaseItem, SaleItem, Purchase, Sale, User
+    from app.utils.pagination import page_options
+    item = db.session.get(Item, item_id)
+    if not item:
+        return error_response("Item not found.", 404)
+    summary = {}
+    try:
+        if kind in ("purchase-prices", "sale-prices"):
+            query = PriceChange.query.filter_by(item_id=item_id, kind="purchase" if kind == "purchase-prices" else "sale")
+        elif kind in ("purchases", "sales"):
+            model = PurchaseItem if kind == "purchases" else SaleItem
+            query = model.query.filter_by(item_id=item_id)
+            quantity, value = query.with_entities(func.coalesce(func.sum(model.quantity), 0), func.coalesce(func.sum(model.line_total), 0)).one()
+            summary = dict(quantity=str(quantity), unit=item.unit, value=str(value))
+        elif kind == "stock":
+            signed = case((StockMovement.movement_type.in_([MovementType.SALE, MovementType.ADJUSTMENT_OUT]), -StockMovement.quantity), else_=StockMovement.quantity)
+            query = StockMovement.query.filter_by(item_id=item_id)
+            final_balance = query.with_entities(func.coalesce(func.sum(signed), 0)).scalar()
+            legacy = final_balance != item.stock_quantity
+            if legacy:
+                summary["legacy_balance_unavailable"] = True
+        else:
+            return error_response("Unknown history.", 400)
+        pagination = page_options(query.count())
+        offset = (pagination["page"] - 1) * pagination["per_page"]
+        if kind == "stock":
+            # Compute the window before LIMIT/OFFSET, including every earlier movement.
+            records = query.with_entities(StockMovement, func.sum(signed).over(order_by=StockMovement.id, rows=(None, 0))).order_by(StockMovement.id.desc()).offset(offset).limit(pagination["per_page"]).all()
+            rows = [dict(id=row.id, date=row.created_at.isoformat(), source=row.movement_type.value,
+                reference_id=row.reference_id, reference_type=row.reference_type.value,
+                stock_in=str(0 if row.movement_type in (MovementType.SALE, MovementType.ADJUSTMENT_OUT) else row.quantity),
+                stock_out=str(row.quantity if row.movement_type in (MovementType.SALE, MovementType.ADJUSTMENT_OUT) else 0),
+                balance=None if legacy else str(balance), unit=item.unit) for row, balance in records]
+        elif kind in ("purchases", "sales"):
+            purchase = kind == "purchases"
+            relation = PurchaseItem.purchase if purchase else SaleItem.sale
+            records = query.options(joinedload(relation).joinedload(Purchase.created_by if purchase else Sale.created_by),
+                *([joinedload(relation).joinedload(Purchase.supplier)] if purchase else [])).order_by(model.id.desc()).offset(offset).limit(pagination["per_page"]).all()
+            rows = []
+            for row in records:
+                invoice = row.purchase if purchase else row.sale
+                rows.append(dict(id=row.id, date=(invoice.purchase_date if purchase else invoice.sale_date).isoformat(),
+                    reference=invoice.invoice_number, reference_id=invoice.id,
+                    supplier=invoice.supplier.supplier_name if purchase else None,
+                    quantity=str(row.actual_measured_quantity), unit=row.selected_unit,
+                    rate=str(row.purchase_rate if purchase else row.unit_price), pricing_unit=row.pricing_unit, total=str(row.line_total),
+                    created_by_id=invoice.created_by_id, created_by_name=invoice.created_by.full_name if invoice.created_by else None,
+                    **({"purchase_status": invoice.purchase_status.value} if purchase else {})))
+        else:
+            records = query.order_by(PriceChange.id.desc()).offset(offset).limit(pagination["per_page"]).all()
+            user_ids = {r.created_by_id for r in records if r.created_by_id}
+            users = {u.id: u.full_name for u in User.query.filter(User.id.in_(user_ids)).all()} if user_ids else {}
+            rows = [dict(id=r.id, date=r.created_at.isoformat(), old_rate=str(r.old_rate) if r.old_rate is not None else "Unavailable",
+                new_rate=str(r.new_rate), unit=r.unit, source=r.source, reference_id=r.reference_id,
+                changed_by=r.created_by_id, changed_by_name=users.get(r.created_by_id)) for r in records]
+        # Batch reference existence checks, bounded by the page size.
+        for model, reference_type in ((Purchase, "purchase"), (Sale, "sale")):
+            relevant = [r for r in rows if r.get("reference_type") == reference_type or (reference_type == "purchase" and r.get("source", "").startswith("purchase"))]
+            ids = {r["reference_id"] for r in relevant if r.get("reference_id")}
+            existing = {id_ for (id_,) in db.session.query(model.id).filter(model.id.in_(ids)).all()} if ids else set()
+            for row in relevant:
+                row["reference_available"] = row.get("reference_id") in existing
+        return success_response(rows, pagination=pagination, summary=summary)
+    except ValueError as exc:
+        return error_response(str(exc), 400)

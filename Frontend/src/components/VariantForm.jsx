@@ -4,7 +4,7 @@ import axiosClient from "../api/axiosClient";
 import { fetchCatalog } from "../features/catalog/catalogSlice";
 import { createItem, updateItem } from "../features/items/itemsSlice";
 import { convertQuantity, convertRate, pricingEstimate } from "../utils/uom";
-import { formatCurrency, formatDecimal, formatInputDecimal } from "../utils/formatters";
+import { formatInputDecimal, formatRate } from "../utils/formatters";
 import { averageCostDisplay } from "../utils/presentation";
 import CatalogRecordEditor from "./CatalogRecordEditor";
 import useServerList from "../hooks/useServerList";
@@ -69,7 +69,7 @@ export default function VariantForm({ item, allowOpeningStock = true, onSaved, o
   };
   const duplicate = preview?.duplicate && preview.duplicate.id !== item?.id ? preview.duplicate : null;
   const units = draft.unit === "g" ? ["kg", "g", "mg"] : [draft.unit];
-  const estimate = pricingEstimate(draft.sale_price, draft.purchase_price, draft.sale_pricing_unit, draft.purchase_pricing_unit, draft.unit);
+  const currentProfit = item?.cost_available ? pricingEstimate(draft.sale_price, item.average_cost, draft.sale_pricing_unit, item.unit, item.unit).profit : null;
   const options = (records, selected) => records.filter(row => row.is_active || row.id === Number(selected));
   const quickSaved = record => {
     const field = { categories: "category_id", products: "parent_product_id", varieties: "variety_id", grades: "grade_id" }[quick];
@@ -132,9 +132,10 @@ export default function VariantForm({ item, allowOpeningStock = true, onSaved, o
       <label className="text-xs text-slate-500 sm:col-span-2">Description<textarea rows={2} value={draft.description || ""} onChange={event => change("description", event.target.value)} /></label></div></details>
     </fieldset>
     <fieldset className="rounded-xl border border-slate-200 p-4"><legend className="px-2 text-sm font-bold">Pricing</legend><div className="grid gap-3 sm:grid-cols-2">
-      {[['purchase_price', 'Reference purchase price', 'purchase_pricing_unit'], ['sale_price', 'Selling price', 'sale_pricing_unit']].map(([name, label, unitField]) => <div key={name}><label className="label" htmlFor={`variant-${name}`}>{label}</label><div className="flex gap-2"><input id={`variant-${name}`} required type="number" min="0" step="any" value={draft[name]} onChange={event => change(name, event.target.value)} /><select aria-label={`${label} unit`} className="max-w-24" value={draft[unitField]} onChange={event => change(unitField, event.target.value)}>{units.map(unit => <option key={unit} value={unit}>/ {unit}</option>)}</select></div></div>)}
-    </div><p className="mt-3 text-xs text-slate-500">Reference purchase price is for estimates. Actual WAC comes from purchases: <strong>{averageCostDisplay(item || { average_cost: "0", unit: draft.unit })}</strong>.</p>
-      <p className="mt-2 text-xs text-slate-600">Estimated gross profit: {formatCurrency(estimate.profit)}/{draft.sale_pricing_unit} · Margin: {formatDecimal(estimate.margin)}%</p></fieldset>
+      {[['purchase_price', 'Purchase Price', 'purchase_pricing_unit'], ['sale_price', 'Sale Price', 'sale_pricing_unit']].map(([name, label, unitField]) => <div key={name}><label className="label" htmlFor={`variant-${name}`}>{label}</label><div className="flex gap-2"><input id={`variant-${name}`} required type="number" min="0" step="any" value={draft[name]} onChange={event => change(name, event.target.value)} /><select aria-label={`${label} unit`} className="max-w-24" value={draft[unitField]} onChange={event => change(unitField, event.target.value)}>{units.map(unit => <option key={unit} value={unit}>/ {unit}</option>)}</select></div></div>)}
+    </div><p className="mt-3 text-xs text-slate-500">Reference purchase price is for estimates. Actual WAC comes from purchases: <strong>{item?.cost_available ? averageCostDisplay(item) : "Not available"}</strong>.</p>
+{currentProfit != null && Number(currentProfit) <= 0 && <p className={`mt-2 text-xs ${Number(currentProfit) < 0 ? "text-rose-700" : "text-amber-700"}`}>{Number(currentProfit) < 0 ? `Selling price is below your average stock cost. Estimated loss: ${formatRate(currentProfit.replace("-", ""), draft.sale_pricing_unit)}.` : "No gross profit at this selling price."}</p>}
+</fieldset>
     <fieldset className="rounded-xl border border-slate-200 p-4"><legend className="px-2 text-sm font-bold">Units and weighing</legend><div className="grid gap-3 sm:grid-cols-2">
       <label className="text-xs text-slate-500">Base inventory unit<input aria-label="Base inventory unit" list="variant-base-units" value={draft.unit} disabled={Boolean(item)} onChange={event => change("unit", event.target.value)} required /><datalist id="variant-base-units"><option value="g" /><option value="pcs" /><option value="box" /></datalist></label>
       <label className="text-xs text-slate-500">Weighing increment ({draft.unit})<input type="number" min="0.000001" step="any" value={draft.weight_precision} onChange={event => change("weight_precision", event.target.value)} required /></label>

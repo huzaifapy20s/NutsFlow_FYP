@@ -209,9 +209,25 @@ class AccountingService:
             db.session.delete(entry)
 
     @staticmethod
-    def reverse_purchase_entry(purchase) -> None:
+    def reverse_purchase_entry(purchase, user_id=None) -> None:
+        # Reverse the net active posting; retain every original journal entry.
+        from collections import defaultdict
+        from datetime import date
+        balances = defaultdict(lambda: Decimal("0"))
         for entry in JournalEntry.query.filter_by(reference_type=ReferenceType.PURCHASE, reference_id=purchase.id).all():
-            db.session.delete(entry)
+            for line in entry.lines:
+                balances[line.account_id] += line.debit_amount - line.credit_amount
+        lines = [{"account_id": account_id, "debit_amount": max(-balance, Decimal("0")),
+                  "credit_amount": max(balance, Decimal("0"))} for account_id, balance in balances.items() if balance]
+        if lines:
+            # Keep the invoice as it stood before an edit/cancellation, including
+            # quantities, units and applied rates, in the retained audit journal.
+            import json
+            from app.services.purchase_service import PurchaseService
+            lines[0]["line_description"] = "Original purchase snapshot: " + json.dumps(PurchaseService.serialize_purchase(purchase))
+            AccountingService.create_journal_entry(entry_date=date.today(), reference_type=ReferenceType.PURCHASE,
+                reference_id=purchase.id, purchase_id=purchase.id, description=f"Reversal of purchase {purchase.invoice_number}",
+                created_by_id=user_id or purchase.created_by_id, lines=lines)
 
     @staticmethod
     def create_customer_payment_entry(payment, created_by_id: int) -> None:

@@ -73,7 +73,7 @@ export default function BillDetailsPage() {
   const [searchTerm, setSearchTerm] = useState("");
   const [activeActionBill, setActiveActionBill] = useState(null);
 
-  const [sort, setSort] = useState("id:asc");
+  const [sort, setSort] = useState("id:desc");
   const [filters, setFilters] = useState({});
   const listing = useServerList("/api/sales", { ...filters, search: searchTerm, sort_by: sort.split(":")[0], sort_order: sort.split(":")[1] });
   const bills = listing.rows;
@@ -156,12 +156,12 @@ export default function BillDetailsPage() {
       </div>
 
         <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
-          <SearchToolbar value={searchTerm} onChange={value => { setSearchTerm(value); setActiveActionBill(null); }} placeholder="Search invoice, customer or amount..." count={listing.pagination?.total_records} sort={sort} onSort={setSort} sortOptions={[["id:asc","Record order"],["date:desc","Latest first"],["total_amount:desc","Highest value"]]}><button type="button" className="primary-btn" onClick={() => navigate("/sales/pos")}>New Sale</button></SearchToolbar>
+          <SearchToolbar value={searchTerm} onChange={value => { setSearchTerm(value); setActiveActionBill(null); }} placeholder="Search invoice, customer or amount..." count={listing.pagination?.total_records} sort={sort} onSort={setSort} sortOptions={[["id:desc","Latest first"],["id:asc","Oldest first"],["date:desc","Latest date"],["total_amount:desc","Highest value"]]}><button type="button" className="primary-btn" onClick={() => navigate("/sales/pos")}>New Sale</button></SearchToolbar>
           <div className="filter-bar"><label>From<input type="date" aria-label="Bills from" value={filters.date_from || ""} onChange={event => setFilters(current => ({ ...current, date_from: event.target.value }))} /></label><label>To<input type="date" aria-label="Bills to" value={filters.date_to || ""} onChange={event => setFilters(current => ({ ...current, date_to: event.target.value }))} /></label><select aria-label="Bill payment status" value={filters.payment_status || ""} onChange={event => setFilters(current => ({ ...current, payment_status: event.target.value }))}><option value="">All payment statuses</option><option value="due">With balance due</option><option value="paid">Fully paid</option></select>{Object.values(filters).some(Boolean) && <button type="button" className="clear-filters" onClick={() => setFilters({})}>Clear filters</button>}</div>
         <ListFeedback list={listing} />
         {listing.error || (listing.loading && !filteredBills.length) ? null : filteredBills.length > 0 ? (
             <div className="">
-              <ResponsiveTable><table className="w-full text-left text-sm">
+              <ResponsiveTable className="record-list-scroll"><table className="w-full text-left text-sm">
                 <thead className="border-b border-slate-200 bg-slate-50/80 text-xs uppercase tracking-[0.12em] text-slate-500">
                   <tr>
                     <th className="px-5 py-4 font-semibold">No.</th>
@@ -192,7 +192,7 @@ export default function BillDetailsPage() {
                       >
                         <td className="px-5 py-4 align-middle text-slate-500">
                           <span className="inline-flex h-7 min-w-7 items-center justify-center rounded-full border border-slate-200 bg-slate-50 px-2 text-xs font-semibold text-slate-600">
-                            {listing.offset + index + 1}
+                            {(listing.pagination?.total_records ?? listing.rows.length) - listing.offset - index}
                           </span>
                         </td>
                         <td className="px-5 py-4 align-middle">

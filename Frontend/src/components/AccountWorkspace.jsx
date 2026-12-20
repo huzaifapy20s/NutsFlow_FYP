@@ -23,7 +23,7 @@ export default function AccountWorkspace() {
   const [type, setType] = useState("");
   const tab = TABS.find(row => row[0] === kind);
   const summary = useServerList("/api/accounts/summary").data || {};
-  const list = useServerList(tab[2], { search, sort_by: sort, account_type: type });
+  const list = useServerList(tab[2], { search, sort_by: sort, sort_order: sort === "id" ? "desc" : "asc", account_type: type });
   const party = kind === "customers" || kind === "suppliers";
   const selectTab = value => { setKind(value); setSearch(""); setSort("id"); setType(""); };
   const openLedger = row => {
@@ -33,7 +33,7 @@ export default function AccountWorkspace() {
     navigate(`/accounts/general-ledger/${id}?type=${entityType}`, { state: { entityType, account } });
   };
   const columns = [
-    { key: "number", title: "No.", width: "48px", render: (_, index) => <span className="cell-number">{index + 1}</span> },
+    { key: "number", title: "No.", width: "48px", render: (_, index) => <span className="cell-number">{(list.pagination?.total_records ?? list.rows.length) - index}</span> },
     ...(kind === "chart" ? [{ key: "account_code", title: "Code", width: "14%" }] : []),
     { key: "name", title: party ? kind === "customers" ? "Customer" : "Supplier" : "Account name", width: "37%", render: row => <div><button type="button" className="cell-name font-semibold text-slate-900" title={row.account_name || row.full_name || row.supplier_name} onClick={() => openLedger(row)}>{row.account_name || row.full_name || row.supplier_name}</button>{kind === "financial" && (row.bank_name || row.account_number) && <p className="cell-name text-[10px] text-slate-500" title={`${row.bank_name || ""} ${row.account_number || ""}`}>{row.bank_name} {row.account_number}</p>}</div> },
     { key: "type", title: "Type", render: row => <span className="status-badge">{party ? kind === "customers" ? "Asset" : "Liability" : row.account_type}</span> },
@@ -51,9 +51,9 @@ export default function AccountWorkspace() {
       const index = (TABS.findIndex(row => row[0] === kind) + (event.key === "ArrowRight" ? 1 : TABS.length - 1)) % TABS.length;
       selectTab(TABS[index][0]); event.currentTarget.querySelectorAll('[role="tab"]')[index].focus();
     }}>{TABS.map(([key, label]) => <button key={key} type="button" role="tab" id={`account-tab-${key}`} aria-controls="accounts-panel" tabIndex={key === kind ? 0 : -1} aria-selected={key === kind} onClick={() => selectTab(key)}>{label}</button>)}</div>
-      <div id="accounts-panel" role="tabpanel" aria-labelledby={`account-tab-${kind}`}><SearchToolbar value={search} onChange={setSearch} placeholder={`Search ${tab[1].toLowerCase()}...`} count={list.pagination?.total_records} sort={sort} onSort={setSort} sortOptions={[["id", "Record order"], ["name", "Name A–Z"]]}>
+      <div id="accounts-panel" role="tabpanel" aria-labelledby={`account-tab-${kind}`}><SearchToolbar value={search} onChange={setSearch} placeholder={`Search ${tab[1].toLowerCase()}...`} count={list.pagination?.total_records} sort={sort} onSort={setSort} sortOptions={[["id", "Latest first"], ["name", "Name A–Z"]]}>
         {!party && <select className="toolbar-sort" aria-label="Account type" value={type} onChange={event => setType(event.target.value)}><option value="">All types</option>{(kind === "chart" ? ["asset", "liability", "equity", "income", "cogs", "expense"] : ["cash", "bank", "asset"]).map(value => <option key={value} value={value}>{value}</option>)}</select>}
-      </SearchToolbar><PagedDataTable list={list} columns={columns} /></div>
+      </SearchToolbar><PagedDataTable list={list} columns={columns} className="record-list-scroll" /></div>
     </section>
   </div>;
 }

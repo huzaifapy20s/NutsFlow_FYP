@@ -1,0 +1,12 @@
+.table-responsive.record-list-scroll {
+  max-height: max(240px, calc(100dvh - 360px));
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+@media (min-width: 680px) {
+  .record-list-scroll thead th { position: sticky; top: 0; z-index: 1; }
+}
+@media print {
+  .table-responsive.record-list-scroll { max-height: none; overflow: visible; }
+  .record-list-scroll thead th { position: static; }
+}

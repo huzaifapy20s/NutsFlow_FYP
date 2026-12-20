@@ -1,0 +1,211 @@
+{
+  "errors": [],
+  "measurements": [
+    {
+      "route": "/sales/pos",
+      "sidebar": "expanded",
+      "width": 1920,
+      "scrollWidth": 1920,
+      "clientWidth": 1920,
+      "overflow": [],
+      "rows": 0
+    },
+    {
+      "route": "/sales/pos",
+      "sidebar": "expanded",
+      "width": 1600,
+      "scrollWidth": 1600,
+      "clientWidth": 1600,
+      "overflow": [],
+      "rows": 0
+    },
+    {
+      "route": "/sales/pos",
+      "sidebar": "expanded",
+      "width": 1440,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "overflow": [],
+      "rows": 0
+    },
+    {
+      "route": "/sales/pos",
+      "sidebar": "expanded",
+      "width": 1366,
+      "scrollWidth": 1366,
+      "clientWidth": 1366,
+      "overflow": [],
+      "rows": 0
+    },
+    {
+      "route": "/sales/pos",
+      "sidebar": "expanded",
+      "width": 1280,
+      "scrollWidth": 1280,
+      "clientWidth": 1280,
+      "overflow": [],
+      "rows": 0
+    },
+    {
+      "route": "/sales/pos",
+      "sidebar": "expanded",
+      "width": 1024,
+      "scrollWidth": 1024,
+      "clientWidth": 1024,
+      "overflow": [],
+      "rows": 0
+    },
+    {
+      "route": "/sales/pos",
+      "sidebar": "expanded",
+      "width": 768,
+      "scrollWidth": 768,
+      "clientWidth": 768,
+      "overflow": [],
+      "rows": 0
+    },
+    {
+      "route": "/sales/pos",
+      "sidebar": "expanded",
+      "width": 390,
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "overflow": [],
+      "rows": 0
+    },
+    {
+      "route": "/sales/pos",
+      "sidebar": "collapsed",
+      "width": 1920,
+      "scrollWidth": 1920,
+      "clientWidth": 1920,
+      "overflow": [],
+      "rows": 0
+    },
+    {
+      "route": "/sales/pos",
+      "sidebar": "collapsed",
+      "width": 1600,
+      "scrollWidth": 1600,
+      "clientWidth": 1600,
+      "overflow": [],
+      "rows": 0
+    },
+    {
+      "route": "/sales/pos",
+      "sidebar": "collapsed",
+      "width": 1440,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "overflow": [],
+      "rows": 0
+    },
+    {
+      "route": "/sales/pos",
+      "sidebar": "collapsed",
+      "width": 1366,
+      "scrollWidth": 1366,
+      "clientWidth": 1366,
+      "overflow": [],
+      "rows": 0
+    },
+    {
+      "route": "/sales/pos",
+      "sidebar": "collapsed",
+      "width": 1280,
+      "scrollWidth": 1280,
+      "clientWidth": 1280,
+      "overflow": [],
+      "rows": 0
+    },
+    {
+      "route": "/sales/pos",
+      "sidebar": "collapsed",
+      "width": 1024,
+      "scrollWidth": 1024,
+      "clientWidth": 1024,
+      "overflow": [],
+      "rows": 0
+    },
+    {
+      "route": "/sales/pos",
+      "sidebar": "collapsed",
+      "width": 768,
+      "scrollWidth": 768,
+      "clientWidth": 768,
+      "overflow": [],
+      "rows": 0
+    },
+    {
+      "route": "/sales/pos",
+      "sidebar": "collapsed",
+      "width": 390,
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "overflow": [],
+      "rows": 0
+    }
+  ],
+  "requests": [
+    {
+      "endpoint": "/api/items",
+      "query": "?lookup=true",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/customers",
+      "query": "?lookup=true",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/accounts/financial-accounts",
+      "query": "?lookup=true",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/items",
+      "query": "?lookup=true",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/customers",
+      "query": "?lookup=true",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/accounts/financial-accounts",
+      "query": "?lookup=true",
+      "method": "OPTIONS"
+    },
+    {
+      "endpoint": "/api/items",
+      "query": "?lookup=true",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/customers",
+      "query": "?lookup=true",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/accounts/financial-accounts",
+      "query": "?lookup=true",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/items",
+      "query": "?lookup=true",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/customers",
+      "query": "?lookup=true",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/accounts/financial-accounts",
+      "query": "?lookup=true",
+      "method": "GET"
+    }
+  ]
+}
