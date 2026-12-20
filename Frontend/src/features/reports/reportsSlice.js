@@ -1,9 +1,9 @@
 import { createAsyncThunk, createSlice } from "@reduxjs/toolkit";
 import axiosClient from "../../api/axiosClient";
 
-export const fetchProfitLoss = createAsyncThunk("reports/fetchProfitLoss", async (_, { rejectWithValue }) => {
+export const fetchProfitLoss = createAsyncThunk("reports/fetchProfitLoss", async (filters = {}, { rejectWithValue, signal }) => {
   try {
-    const response = await axiosClient.get("/api/reports/profit-loss");
+    const response = await axiosClient.get("/api/reports/profit-loss", { params: filters, signal });
     return response.data.data;
   } catch (error) {
     return rejectWithValue(error.response?.data?.message || "Failed to fetch profit/loss.");
@@ -47,9 +47,9 @@ export const fetchBestSelling = createAsyncThunk("reports/fetchBestSelling", asy
   }
 });
 
-export const fetchIncomeStatement = createAsyncThunk("reports/fetchIncomeStatement", async (_, { rejectWithValue }) => {
+export const fetchIncomeStatement = createAsyncThunk("reports/fetchIncomeStatement", async (filters = {}, { rejectWithValue, signal }) => {
   try {
-    const response = await axiosClient.get("/api/reports/income-statement");
+    const response = await axiosClient.get("/api/reports/income-statement", { params: filters, signal });
     return response.data.data;
   } catch (error) {
     return rejectWithValue(error.response?.data?.message || "Failed to fetch income statement.");
@@ -85,6 +85,7 @@ const reportsSlice = createSlice({
         state.profitLoss = action.payload;
       })
       .addCase(fetchProfitLoss.rejected, (state, action) => {
+        if (action.meta.aborted) return;
         state.loading = false;
         state.error = action.payload;
       })
@@ -127,6 +128,7 @@ const reportsSlice = createSlice({
         state.incomeStatement = action.payload;
       })
       .addCase(fetchIncomeStatement.rejected, (state, action) => {
+        if (action.meta.aborted) return;
         state.loading = false;
         state.error = action.payload;
       });

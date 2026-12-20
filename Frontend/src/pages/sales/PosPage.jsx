@@ -5,7 +5,6 @@ import { Link, useNavigate } from "react-router-dom";
 import { ArrowUpRight, Check, CheckCircle2, ChevronRight, Keyboard, LoaderCircle, Pencil, Plus, Printer, ReceiptText, Search, ShoppingBag, Trash2, UserRound, X } from "lucide-react";
 import { fetchItems } from "../../features/items/itemsSlice";
 import { fetchCustomers } from "../../features/customers/customersSlice";
-import { fetchFinancialAccounts } from "../../features/accounts/accountsSlice";
 import { addToCart, clearCart, removeFromCart, setPosField, submitSale, subtotalFromCart, updateCartItem } from "../../features/pos/posSlice";
 import PosLineEntry from "../../components/PosLineEntry";
 import { calculateLine, exceedsQuantity, invoiceTotals, stockDisplay, sumMoney } from "../../utils/uom";
@@ -20,10 +19,8 @@ export default function PosPage() {
   const pos = useSelector(state => state.pos);
   const itemsState = useSelector(state => state.items);
   const customers = useSelector(state => state.customers.list);
-  const financialAccounts = useSelector(state => state.accounts.financialAccounts);
   const items = Array.isArray(itemsState.list) ? itemsState.list : EMPTY;
   const customerOptions = Array.isArray(customers) ? customers : EMPTY;
-  const accounts = Array.isArray(financialAccounts) ? financialAccounts : EMPTY;
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [activeResult, setActiveResult] = useState(0);
@@ -36,10 +33,8 @@ export default function PosPage() {
   const entryRef = useRef(null);
   const saveRef = useRef(null);
 
-  useEffect(() => { dispatch(fetchItems()); dispatch(fetchCustomers()); dispatch(fetchFinancialAccounts()); }, [dispatch]);
-  useEffect(() => {
-    if (accounts.length === 1 && !pos.receipt_account_id) dispatch(setPosField({ field: "receipt_account_id", value: String(accounts[0].id) }));
-  }, [accounts, pos.receipt_account_id, dispatch]);
+  useEffect(() => { dispatch(fetchItems()); dispatch(fetchCustomers()); }, [dispatch]);
+
 
   useEffect(() => {
     const refresh = () => dispatch(fetchItems());
@@ -65,7 +60,6 @@ export default function PosPage() {
   const totals = invoiceTotals(String(subtotal), { percent: String(percent), paid: paidValid ? rawPaid : "0" });
   const total = Number(totals.total);
   const customerNeeded = Number(totals.balance) > 0 && !pos.customer_id;
-  const accountNeeded = Number(totals.paid) > 0 && !pos.receipt_account_id;
   const reserved = draft ? sumMoney(pos.cartItems.filter(row => row.item_id === draft.id && row.cart_id !== editingId).map(row => calculateLine(row, row).base_quantity)) : "0";
   const cartError = useMemo(() => {
     const quantities = {};
@@ -113,8 +107,8 @@ export default function PosPage() {
   };
   const saveBill = async (print = false) => {
     if (!pos.cartItems.length || pos.submitting || draft) return;
-    if (cartError || !paidValid || customerNeeded || accountNeeded) {
-      setLocalError(cartError || (!paidValid ? "Enter a valid paid amount." : customerNeeded ? "Choose a customer for a balance due, or pay the full total." : "Choose the account receiving this payment.")); return;
+    if (cartError || !paidValid || customerNeeded) {
+      setLocalError(cartError || (!paidValid ? "Enter a valid paid amount." : "Choose a customer for a balance due, or pay the full total.")); return;
     }
     setLocalError("");
     const result = await dispatch(submitSale());
@@ -123,8 +117,8 @@ export default function PosPage() {
       if (print) navigate(`/bills/${result.payload.id}`);
     }
   };
-  const canSave = pos.cartItems.length > 0 && !pos.submitting && !draft && !cartError && paidValid && !customerNeeded && !accountNeeded;
-  const hint = draft ? "Add or update the current item to finish this bill." : customerNeeded ? "Credit sale? Select a customer. Cash sale? Choose Exact below." : accountNeeded ? "Select a receipt account for this payment." : "";
+  const canSave = pos.cartItems.length > 0 && !pos.submitting && !draft && !cartError && paidValid && !customerNeeded;
+  const hint = draft ? "Add or update the current item to finish this bill." : customerNeeded ? "Credit sale? Select a customer. Cash sale? Choose Exact below." : "";
 
   return <div className="pos-shell">
     <div className="pos-toolbar"><div className="flex min-w-0 items-center gap-3"><div className="pos-toolbar-icon"><ReceiptText size={19} /></div>
@@ -172,8 +166,8 @@ export default function PosPage() {
 
     <aside className="pos-payment-panel" aria-label="Payment and checkout"><div className="pos-payment-heading"><div><p>CHECKOUT</p><h2>Payment details</h2></div><span><UserRound size={17} /></span></div>
       <div className="pos-payment-fields"><div><label htmlFor="pos-customer">Customer</label><select id="pos-customer" value={pos.customer_id} onChange={event => field("customer_id", event.target.value)}><option value="">Walk-in customer</option>{customerOptions.map(customer => <option key={customer.id} value={customer.id}>{customer.full_name}</option>)}</select></div>
-        <div className="pos-payment-grid"><div><label htmlFor="pos-method">Payment method</label><select id="pos-method" value={pos.payment_method} onChange={event => field("payment_method", event.target.value)}><option value="cash">Cash</option><option value="bank_transfer">Bank transfer</option><option value="card">Card</option><option value="cheque">Cheque</option><option value="other">Other</option></select></div>
-          <div><label htmlFor="pos-account">Receipt account</label><select id="pos-account" value={pos.receipt_account_id} onChange={event => field("receipt_account_id", event.target.value)}><option value="">Select account</option>{accounts.map(account => <option key={account.id} value={account.id}>{account.account_name}</option>)}</select></div></div>
+        <div className="pos-note-field"><label htmlFor="pos-method">Payment method</label><select id="pos-method" value={pos.payment_method} onChange={event => field("payment_method", event.target.value)}><option value="cash">Cash</option><option value="bank_transfer">Bank Account</option></select></div>
+
         <div className="pos-payment-grid"><div><label htmlFor="pos-discount">Discount (%)</label><div className="pos-input-suffix"><input id="pos-discount" type="number" min="0" max="100" step="any" value={pos.discount_percent} onChange={event => field("discount_percent", event.target.value)} /><span>%</span></div></div>
           <div><div className="pos-paid-label"><label htmlFor="pos-paid">Paid (PKR)</label><button type="button" title="Pay the exact total (F8)" onClick={() => field("paid_amount", totals.total)}>Exact <kbd>F8</kbd></button></div><input id="pos-paid" type="text" inputMode="decimal" value={pos.paid_amount} onChange={event => field("paid_amount", event.target.value.replace(/[^\d.,]/g, ""))} /></div></div>
         <div className="pos-note-field"><label htmlFor="pos-notes">Note <span>optional</span></label><input id="pos-notes" placeholder="Add a note to this bill" value={pos.notes} onChange={event => field("notes", event.target.value)} /></div></div>

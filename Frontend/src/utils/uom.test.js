@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { calculateLine, groupedQuantities, retailValue, stockDisplay, sumMoney, invoiceTotals, convertQuantity, exceedsQuantity, quantityParts } from "./uom.js";
+import { calculateLine, groupedQuantities, retailValue, stockDisplay, sumMoney, invoiceTotals, convertQuantity, exceedsQuantity, quantityParts, paidAfterDiscountChange } from "./uom.js";
 import { formatDecimal, formatInputDecimal, formatRate } from "./formatters.js";
 import { averageCostDisplay, stockSummary } from "./presentation.js";
 
@@ -97,4 +97,21 @@ test("display decimals cap at two places with exact half-up rounding", () => {
   assert.equal(formatRate("1234.56789", "kg"), "Rs 1,234.57/kg");
   assert.equal(formatDecimal("15.4"), "15.4");
   assert.equal(formatDecimal("15.000000"), "15");
+});
+
+test("fully paid POS bills follow discount increases and decreases immediately", () => {
+  let paid = paidAfterDiscountChange("1000", "0", "50", "1000.00");
+  assert.equal(paid, "500.00");
+  paid = paidAfterDiscountChange("1000", "50", "10", paid);
+  assert.equal(paid, "900.00");
+  paid = paidAfterDiscountChange("1000", "10", "0", paid);
+  assert.equal(paid, "1000.00");
+  assert.equal(paidAfterDiscountChange("100.50", "0", "1", "100.50"), "99.49");
+  assert.equal(paidAfterDiscountChange("1000", "100", "0", "0.00"), "1000.00");
+});
+test("discount changes preserve partial payments and clamp overpayments", () => {
+  assert.equal(paidAfterDiscountChange("1000", "50", "10", "200.00"), "200.00");
+  assert.equal(paidAfterDiscountChange("1000", "0", "90", "200.00"), "100.00");
+  assert.equal(paidAfterDiscountChange("1000", "50", "10", "0.00"), "0.00");
+  assert.equal(paidAfterDiscountChange("1000", "50", "10", "invalid"), "invalid");
 });

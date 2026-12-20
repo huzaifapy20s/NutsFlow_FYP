@@ -125,6 +125,7 @@ function SalesPurchasesTrendCard({ data, totalSales, totalPurchases }) {
 export default function DashboardPage() {
   const dispatch = useDispatch();
   const { summary } = useSelector(state => state.dashboard);
+  const admin = useSelector(state => state.auth.user?.role) === "admin";
   const lowStock = useServerList("/api/dashboard/low-stock");
   const trend = useServerList("/api/dashboard/trend");
   useEffect(() => { dispatch(fetchDashboardSummary()); }, [dispatch]);
@@ -148,15 +149,15 @@ export default function DashboardPage() {
       emphasis: true,
     },
     {
-      title: "Monthly Sales",
-      value: formatCurrency(summary?.month_sales),
-      description: "Current month revenue",
+      title: "Monthly Profit",
+      value: admin ? formatCurrency(summary?.month_profit) : "Restricted",
+      description: "Current month net profit",
       icon: TrendingUp,
     },
     {
-      title: "Yearly Sales",
-      value: formatCurrency(summary?.year_sales),
-      description: "Year-to-date revenue",
+      title: "Today's Profit",
+      value: admin ? formatCurrency(summary?.today_profit) : "Restricted",
+      description: "Today's net profit",
       icon: CalendarDays,
     },
     {

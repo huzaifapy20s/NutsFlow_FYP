@@ -47,24 +47,28 @@ def sales_report():
         return error_response(str(exc), 400)
 
 
+def financial_report_response(message):
+    from app.utils.validators import parse_date_value
+    try:
+        start = parse_date_value(request.args["date_from"], "date_from") if request.args.get("date_from") else None
+        end = parse_date_value(request.args["date_to"], "date_to") if request.args.get("date_to") else None
+        if start and end and start > end:
+            raise ValueError("From date cannot be after To date.")
+        return success_response(ReportService.get_profit_loss_report(start, end), message)
+    except ValueError as exc:
+        return error_response(str(exc), 400)
+
+
 @report_bp.get("/profit-loss")
 @jwt_required()
 def profit_loss_report():
-    return success_response(
-        ReportService.get_profit_loss_report(),
-        "Profit/Loss report fetched successfully.",
-        200,
-    )
+    return financial_report_response("Profit/Loss report fetched successfully.")
 
 
 @report_bp.get("/income-statement")
 @jwt_required()
 def income_statement_report():
-    return success_response(
-        ReportService.get_profit_loss_report(),
-        "Income statement fetched successfully.",
-        200,
-    )
+    return financial_report_response("Income statement fetched successfully.")
 
 @report_bp.get("/products")
 @jwt_required()

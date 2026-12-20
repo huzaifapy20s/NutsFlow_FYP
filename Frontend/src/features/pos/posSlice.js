@@ -1,7 +1,7 @@
 import { createAsyncThunk, createSlice, nanoid } from "@reduxjs/toolkit";
 import axiosClient from "../../api/axiosClient";
 
-import { calculateLine, sumMoney, exceedsQuantity, invoiceTotals } from "../../utils/uom";
+import { calculateLine, sumMoney, exceedsQuantity, invoiceTotals, paidAfterDiscountChange } from "../../utils/uom";
 
 const initialState = {
   invoice_number: "",
@@ -37,7 +37,6 @@ export const submitSale = createAsyncThunk("pos/submitSale", async (_, { getStat
       if (exceedsQuantity(totals[row.item_id], row.available_stock)) return rejectWithValue(`Insufficient stock for ${row.item_name}.`);
     }
     const customerId = String(state.customer_id || "").trim();
-    const receiptAccountId = String(state.receipt_account_id || "").trim();
     const subtotal = subtotalFromCart(state.cartItems);
     let pct = Number(String(state.discount_percent ?? "0").replace(/,/g, "."));
     if (!Number.isFinite(pct) || pct < 0) pct = 0;
@@ -56,15 +55,16 @@ export const submitSale = createAsyncThunk("pos/submitSale", async (_, { getStat
     if (!customerId && roundMoney(totalAfterDiscount - paidNum) > 0) {
       return rejectWithValue("Select a customer when the paid amount is less than the bill total.");
     }
-    if (roundMoney(paidNum) > 0 && !receiptAccountId) {
-      return rejectWithValue("Select a receipt account when payment is greater than zero.");
+    if (!["cash", "bank_transfer"].includes(state.payment_method)) {
+      return rejectWithValue("Choose Cash or Bank Account as the payment method.");
     }
     const paidStr = roundMoney(paidNum).toFixed(2);
 
     const payload = {
       invoice_number: state.invoice_number,
       customer_id: customerId || null,
-      receipt_account_id: receiptAccountId || null,
+      // The API resolves the active Cash/Bank account from the selected method.
+      receipt_account_id: null,
       paid_amount: paidStr,
       payment_method: state.payment_method,
       notes: state.notes,
@@ -94,6 +94,10 @@ const posSlice = createSlice({
   reducers: {
     setPosField: (state, action) => {
       const { field, value } = action.payload;
+      if (field === "discount_percent") {
+        const subtotal = sumMoney(state.cartItems.map(row => calculateLine(row, row).line_total));
+        state.paid_amount = paidAfterDiscountChange(subtotal, state.discount_percent, value, state.paid_amount);
+      }
       state[field] = value;
     },
     addToCart: (state, action) => {

@@ -83,6 +83,18 @@ export function invoiceTotals(subtotal, { discount = "0", tax = "0", paid = "0",
   const text = n => `${n / 100n}.${String(n % 100n).padStart(2, "0")}`;
   return { discount: text(disc), total: text(total), paid: text(received), balance: text(total - received) };
 }
+// Keep an already fully paid bill settled when its discount changes.
+// A manually entered partial payment remains unchanged unless it exceeds the new total.
+export function paidAfterDiscountChange(subtotal, previousPercent, nextPercent, paid) {
+  try {
+    const percent = value => String(Math.min(100, Math.max(0, Number(String(value || "0").replace(/,/g, ".")) || 0)));
+    const oldTotal = invoiceTotals(subtotal, { percent: percent(previousPercent) }).total;
+    const newTotal = invoiceTotals(subtotal, { percent: percent(nextPercent) }).total;
+    const amount = decimal(String(paid ?? "0").replace(/,/g, "."));
+    return amount >= decimal(oldTotal) || amount > decimal(newTotal) ? newTotal : paid;
+  } catch { return paid; }
+}
+
 export function convertQuantity(quantity, from, to, base = "g") {
   return display(divide(multiply(decimal(quantity || "0"), decimal(unitFactor(from, base))), decimal(unitFactor(to, base))));
 }

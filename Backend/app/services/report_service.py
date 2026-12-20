@@ -40,8 +40,17 @@ class ReportService:
         ).scalar()
 
         low_stock_count = len(ReportService.get_low_stock_items())
+        from app.auth.decorators import can_view_costs
+        profit = {}
+        if can_view_costs():
+            profit = {
+                "today_profit": ReportService.get_profit_loss_report(today, today)["net_profit"],
+                "month_profit": ReportService.get_profit_loss_report(today.replace(day=1), today)["net_profit"],
+            }
+
 
         return {
+            **profit,
             "today_sales": str(today_sales),
             "month_sales": str(month_sales),
             "year_sales": str(year_sales),
@@ -193,21 +202,21 @@ class ReportService:
         ]
 
     @staticmethod
-    def get_profit_loss_report() -> dict:
-        total_revenue = db.session.query(func.coalesce(func.sum(Sale.total_amount), 0)).filter(
-            Sale.sale_status == "completed"
-        ).scalar()
-
-        total_cogs = (
-            db.session.query(
-                cast(func.coalesce(func.sum(func.round(SaleItem.quantity * SaleItem.unit_cost_snapshot, 2)), 0), MONEY_PRECISION)
-            )
-            .join(Sale, Sale.id == SaleItem.sale_id)
-            .filter(Sale.sale_status == "completed")
-            .scalar()
-        )
-
-        total_expenses = db.session.query(func.coalesce(func.sum(Expense.amount), 0)).scalar()
+    def get_profit_loss_report(date_from=None, date_to=None) -> dict:
+        sales = db.session.query(func.coalesce(func.sum(Sale.total_amount), 0)).filter(Sale.sale_status == "completed")
+        cogs = db.session.query(
+            cast(func.coalesce(func.sum(func.round(SaleItem.quantity * SaleItem.unit_cost_snapshot, 2)), 0), MONEY_PRECISION)
+        ).join(Sale, Sale.id == SaleItem.sale_id).filter(Sale.sale_status == "completed")
+        expenses = db.session.query(func.coalesce(func.sum(Expense.amount), 0))
+        for boundary, lower in ((date_from, True), (date_to, False)):
+            if boundary is not None:
+                sale_day = func.date(Sale.sale_date)
+                sales = sales.filter(sale_day >= boundary if lower else sale_day <= boundary)
+                cogs = cogs.filter(sale_day >= boundary if lower else sale_day <= boundary)
+                expenses = expenses.filter(Expense.expense_date >= boundary if lower else Expense.expense_date <= boundary)
+        total_revenue = sales.scalar()
+        total_cogs = cogs.scalar()
+        total_expenses = expenses.scalar()
 
         gross_profit = total_revenue - total_cogs
         net_profit = gross_profit - total_expenses

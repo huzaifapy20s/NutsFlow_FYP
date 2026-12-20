@@ -109,6 +109,90 @@ class CommerceTests(unittest.TestCase):
         for entry in JournalEntry.query.all():
             self.assertEqual(sum(l.debit_amount for l in entry.lines), sum(l.credit_amount for l in entry.lines))
 
+    def test_dashboard_today_and_month_profit_use_historical_costs_and_expenses(self):
+        from datetime import date, datetime
+        from unittest.mock import patch
+        from app.models import Expense
+        self.purchase()
+        for day in (20, 1):
+            sale = self.sale()
+            db.session.get(Sale, sale["id"]).sale_date = datetime(2026, 12, day, 12)
+            db.session.commit()
+        old = self.sale()
+        db.session.get(Sale, old["id"]).sale_date = datetime(2026, 11, 30, 12)
+        expense_chart = ChartOfAccount.query.filter_by(account_code="6000").one()
+        for day, amount in ((date(2026,12,20), "20"), (date(2026,12,1), "30"), (date(2026,11,30), "50")):
+            db.session.add(Expense(expense_date=day, amount=D(amount), description="Test expense",
+                expense_category_account_id=expense_chart.id, paid_from_account_id=self.cash.id, created_by_id=self.user_id))
+        # Current catalogue prices/costs must not rewrite realized sale profit.
+        self.item.sale_price = D("9000")
+        self.item.average_cost = D("8")
+        db.session.commit()
+        with patch("app.services.report_service.date", wraps=date) as clock:
+            clock.today.return_value = date(2026,12,20)
+            summary = ReportService.get_dashboard_summary()
+        self.assertEqual(D(summary["today_profit"]), D("64"))
+        self.assertEqual(D(summary["month_profit"]), D("118"))
+        self.assertEqual(D(summary["today_sales"]), D("300"))
+        from flask_jwt_extended import create_access_token
+        token = create_access_token(identity=str(self.user_id), additional_claims={"role":"admin"})
+        client = self.app.test_client()
+        headers = {"Authorization":f"Bearer {token}"}
+        url = "/api/reports/profit-loss"
+        for query, expected in (({"date_from":"2026-12-20","date_to":"2026-12-20"}, "64"),
+                                ({"date_from":"2026-12-01","date_to":"2026-12-20"}, "118"),
+                                ({"date_to":"2026-12-01"}, "88"),
+                                ({"date_from":"2027-01-01"}, "0"), ({}, "152")):
+            response = client.get(url, query_string=query, headers=headers)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(D(response.get_json()["data"]["net_profit"]), D(expected))
+        for query in ({"date_from":"invalid"}, {"date_from":"2026-12-20","date_to":"2026-12-01"}):
+            self.assertEqual(client.get(url, query_string=query, headers=headers).status_code, 400)
+
+        from flask_jwt_extended import create_access_token
+        token = create_access_token(identity=str(self.user_id), additional_claims={"role":"staff"})
+        body = self.app.test_client().get("/api/dashboard/summary", headers={"Authorization":f"Bearer {token}"}).get_json()["data"]
+        self.assertNotIn("today_profit", body)
+        self.assertNotIn("month_profit", body)
+
+    def test_pos_payment_methods_route_to_cash_and_bank_without_account_selection(self):
+        self.purchase()
+        chart = ChartOfAccount(account_code="1010", account_name="Bank", account_type=ChartAccountType.ASSET, is_active=True)
+        db.session.add(chart)
+        db.session.flush()
+        bank = FinancialAccount(account_name="Bank", account_type=FinancialAccountType.BANK,
+            chart_account_id=chart.id, current_balance=D("0"), opening_balance=D("0"))
+        db.session.add(bank)
+        db.session.commit()
+        opening_cash = self.cash.current_balance
+        cash_sale = self.sale(paid_amount="100", payment_method="cash")
+        self.assertEqual(cash_sale["receipt_account_id"], self.cash.id)
+        self.assertEqual(self.cash.current_balance, opening_cash + D("100"))
+        self.assertEqual(bank.current_balance, D("0"))
+        bank_sale = self.sale(paid_amount="300", payment_method="bank_transfer")
+        self.assertEqual(bank_sale["receipt_account_id"], bank.id)
+        self.assertEqual(bank.current_balance, D("300"))
+        self.assertEqual(self.cash.current_balance, opening_cash + D("100"))
+        self.assert_balanced()
+        SaleService.delete_sale(bank_sale["id"], self.user_id)
+        self.assertEqual(bank.current_balance, D("0"))
+        self.assertEqual(self.cash.current_balance, opening_cash + D("100"))
+        self.assert_balanced()
+
+    def test_missing_bank_or_wrong_account_rolls_back_sale(self):
+        self.purchase()
+        stock = self.item.stock_quantity
+        cash = self.cash.current_balance
+        journals = JournalEntry.query.count()
+        with self.assertRaises(LookupError):
+            self.sale(paid_amount="300", payment_method="bank_transfer")
+        with self.assertRaises(ValueError):
+            self.sale(paid_amount="300", payment_method="bank_transfer", receipt_account_id=self.cash.id)
+        self.assertEqual(self.item.stock_quantity, stock)
+        self.assertEqual(self.cash.current_balance, cash)
+        self.assertEqual(Sale.query.count(), 0)
+        self.assertEqual(JournalEntry.query.count(), journals)
+
     def test_purchase_amount_sale_cogs_profit_and_accounting(self):
         purchase = self.purchase()
         self.assertEqual(self.item.stock_quantity, D("50000"))

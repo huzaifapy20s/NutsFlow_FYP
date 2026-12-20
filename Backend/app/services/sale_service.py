@@ -1,7 +1,9 @@
 from decimal import Decimal
 
 from app.models import Customer, FinancialAccount, Item, PaymentStatus, Sale, SaleItem, SaleStatus, db
-from app.models.enums import PaymentMethod as PaymentMethodEnum
+from app.models.enums import PaymentMethod as PaymentMethodEnum, FinancialAccountType
+from sqlalchemy import case
+from app.models import ChartOfAccount
 from app.services.accounting_service import AccountingService
 from app.services.inventory_service import InventoryService
 from app.services.invoice_number_service import InvoiceNumberService
@@ -67,11 +69,22 @@ class SaleService:
 
         receipt_account = None
         if paid_amount > 0:
-            if not receipt_account_id:
+            account_type = {"cash": FinancialAccountType.CASH, "bank_transfer": FinancialAccountType.BANK}.get(payment_method)
+            if receipt_account_id:
+                receipt_account = FinancialAccount.query.filter_by(id=parse_int(receipt_account_id, "receipt_account_id")).with_for_update().first()
+            elif account_type:
+                code = "1000" if account_type == FinancialAccountType.CASH else "1010"
+                receipt_account = (FinancialAccount.query.join(ChartOfAccount, FinancialAccount.chart_account_id == ChartOfAccount.id)
+                    .filter(FinancialAccount.is_active.is_(True), FinancialAccount.account_type == account_type, ChartOfAccount.is_active.is_(True))
+                    .order_by(case((ChartOfAccount.account_code == code, 0), else_=1), FinancialAccount.id.asc())
+                    .with_for_update(of=FinancialAccount).first())
+            else:
                 raise ValueError("receipt_account_id is required when paid_amount is greater than zero.")
-            receipt_account = FinancialAccount.query.get(parse_int(receipt_account_id, "receipt_account_id"))
             if not receipt_account or not receipt_account.is_active:
-                raise LookupError("Receipt account not found or inactive.")
+                label = "Cash" if account_type == FinancialAccountType.CASH else "Bank" if account_type == FinancialAccountType.BANK else "Receipt"
+                raise LookupError(f"No active {label} account is configured. Add an account in Accounts first.")
+            if account_type and receipt_account.account_type != account_type:
+                raise ValueError("Receipt account must match the selected Cash or Bank payment method.")
 
         total_amount = (subtotal - discount_amount + tax_amount).quantize(Decimal("0.01"))
         if total_amount < 0:

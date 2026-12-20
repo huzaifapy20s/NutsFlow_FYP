@@ -1,3 +1,4 @@
+import "./report-workspace.css";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
@@ -46,7 +47,7 @@ export default function ReportWorkspace({ kind }) {
     metric("Inventory value", formatCurrency(s.inventory_value), Boxes), metric("Purchases", formatCurrency(s.purchase_amount), ReceiptText), metric("Net revenue", formatCurrency(s.sales_amount), CircleDollarSign),
     metric("COGS", formatCurrency(s.cogs), WalletCards), metric("Gross profit", formatCurrency(s.gross_profit), TrendingUp),
   ];
-  const number = { key: "number", title: "No.", width: "48px", render: (_, index) => <span className="cell-number">{(list.pagination?.total_records ?? list.rows.length) - index}</span> };
+  const number = { key: "number", title: "No.", width: "48px", render: (_, index) => <span className="cell-number">{kind === "best" ? index + 1 : (list.pagination?.total_records ?? list.rows.length) - index}</span> };
   const columns = kind === "stock" ? [number,
     { key: "item", title: "Item / SKU", width: "28%", render: itemCell },
     { key: "stock_quantity", title: "Stock", align: "right", render: row => stockDisplay(row.stock_quantity, row.unit) },
@@ -80,12 +81,12 @@ export default function ReportWorkspace({ kind }) {
     <section className="stats-grid">{metrics}</section>
     <section className="panel">
       <SearchToolbar value={search} onChange={setSearch} placeholder={kind === "sales" ? "Search report period..." : "Search product, group or SKU..."} count={list.pagination?.total_records} sort={sort} onSort={setSort} sortOptions={sortOptions} />
-      <div className="filter-bar"><VariantFilters value={filters} onChange={setFilters} inventory={kind === "stock"} />
-        {kind === "sales" && <select aria-label="Sales period" value={period} onChange={event => dispatch(setSalesPeriod(event.target.value))}><option value="daily">Daily sales</option><option value="monthly">Monthly sales</option><option value="yearly">Yearly sales</option></select>}
-        {(kind === "best" || kind === "products") && <select aria-label="Report grouping" value={filters.group_by} onChange={event => changeDate("group_by", event.target.value)}><option value="variant">Individual variants</option><option value="parent">Parent products</option><option value="category">Categories</option></select>}
-        {kind !== "stock" && <><label>From<input type="date" aria-label="Report from" value={filters.date_from || ""} onChange={event => changeDate("date_from", event.target.value)} /></label><label>To<input type="date" aria-label="Report to" value={filters.date_to || ""} onChange={event => changeDate("date_to", event.target.value)} /></label>{(filters.date_from || filters.date_to) && <button type="button" className="clear-filters" onClick={() => setFilters(current => ({ ...current, date_from: "", date_to: "" }))}>Clear dates</button>}</>}
+      <div className="filter-bar" style={(kind === "sales" || kind === "products") ? { alignItems: "flex-end" } : undefined}><VariantFilters value={filters} onChange={setFilters} inventory={kind === "stock"} />
+        {kind === "sales" && <select style={{ height: 34 }} aria-label="Sales period" value={period} onChange={event => dispatch(setSalesPeriod(event.target.value))}><option value="daily">Daily sales</option><option value="monthly">Monthly sales</option><option value="yearly">Yearly sales</option></select>}
+        {(kind === "best" || kind === "products") && <select style={kind === "products" ? { height: 34 } : undefined} aria-label="Report grouping" value={filters.group_by} onChange={event => changeDate("group_by", event.target.value)}><option value="variant">Individual variants</option><option value="parent">Parent products</option><option value="category">Categories</option></select>}
+        {kind !== "stock" && <><label>From<input type="date" style={(kind === "sales" || kind === "products") ? { height: 34 } : undefined} aria-label="Report from" value={filters.date_from || ""} onChange={event => changeDate("date_from", event.target.value)} /></label><label>To<input type="date" style={(kind === "sales" || kind === "products") ? { height: 34 } : undefined} aria-label="Report to" value={filters.date_to || ""} onChange={event => changeDate("date_to", event.target.value)} /></label>{(filters.date_from || filters.date_to) && <button type="button" className="clear-filters" style={(kind === "sales" || kind === "products") ? { height: 34 } : undefined} onClick={() => setFilters(current => ({ ...current, date_from: "", date_to: "" }))}>Clear dates</button>}</>}
       </div>
-      <PagedDataTable list={list} columns={columns} className={`${["stock", "products", "best"].includes(kind) ? "record-list-scroll" : ""} ${kind === "products" ? "product-analysis-table" : ""}`} />
+      <PagedDataTable list={list} columns={columns} className={`${["stock", "products", "best"].includes(kind) ? "record-list-scroll" : ""} ${kind === "products" ? "product-analysis-table" : ""} ${kind === "best" && list.offset === 0 ? "best-selling-top" : ""}`} />
     </section>
     {kind === "stock" && <details className="panel report-insights"><summary>Inventory insights</summary><div><span><strong>{s.healthy_count || 0}</strong> healthy variants · Low-stock rate <strong>{formatDecimal(s.low_stock_rate || 0)}%</strong></span><span>Highest retail value: <strong>{s.top_value_item?.name || "—"}</strong> · {formatCurrency(s.top_value_item?.value)}</span></div></details>}
     {kind === "best" && s.top_product && <aside className="report-note">Leading product: <strong>{s.top_product.name || s.top_product.item_name}</strong> · {stockDisplay(s.top_product.total_quantity_sold || s.top_product.sales_quantity, s.top_product.unit)} · {formatCurrency(s.top_product.total_sales_amount || s.top_product.sales_amount)} · {formatDecimal(Number(s.total_revenue) ? Number(s.top_product.total_sales_amount || s.top_product.sales_amount) / Number(s.total_revenue) * 100 : 0, { maximumFractionDigits: 1 })}% of net revenue</aside>}
