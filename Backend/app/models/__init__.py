@@ -29,7 +29,7 @@ from app.models.supplier import Supplier
 from app.models.catalog import Category, ParentProduct, ProductVariety, QualityGrade, SkuIdentifier, SkuChange
 from app.models.item import Item
 from app.models.stock_movement import StockMovement
-from app.models.purchase import Purchase
+from app.models.purchase import Purchase, PurchaseAudit
 from app.models.purchase_item import PurchaseItem
 from app.models.supplier_payment import SupplierPayment
 from app.models.sale import Sale, SaleAudit
@@ -68,6 +68,7 @@ __all__ = [
     "Item", "Category", "ParentProduct", "ProductVariety", "QualityGrade", "SkuIdentifier", "SkuChange",
     "StockMovement",
     "Purchase",
+    "PurchaseAudit",
     "PurchaseItem",
     "SupplierPayment",
     "Sale",

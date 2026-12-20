@@ -47,7 +47,7 @@ class User(TimestampMixin, db.Model):
         cascade="all, delete-orphan",
     )
 
-    purchases_created: Mapped[list["Purchase"]] = relationship(back_populates="created_by")
+    purchases_created: Mapped[list["Purchase"]] = relationship(back_populates="created_by", foreign_keys="Purchase.created_by_id")
     supplier_payments_created: Mapped[list["SupplierPayment"]] = relationship(back_populates="created_by")
     sales_created: Mapped[list["Sale"]] = relationship(back_populates="created_by", foreign_keys="Sale.created_by_id")
     customer_payments_created: Mapped[list["CustomerPayment"]] = relationship(back_populates="created_by")

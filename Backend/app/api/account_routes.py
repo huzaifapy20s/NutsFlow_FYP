@@ -871,9 +871,22 @@ def get_supplier_ledger(supplier_id: int):
         if not supplier:
             return error_response("Supplier not found.", 404)
 
-        purchases = Purchase.query.filter_by(supplier_id=supplier_id).order_by(
+        from app.services.purchase_history_service import posted_purchase_events
+        audited_ids, events = posted_purchase_events()
+        purchases = Purchase.query.filter_by(supplier_id=supplier_id).filter(
+            Purchase.purchase_status == "completed", ~Purchase.id.in_(audited_ids)).order_by(
             Purchase.purchase_date.asc(), Purchase.id.asc()
         ).all()
+        purchase_effects = []
+        for event in events:
+            values = event["values"]
+            if values["supplier_id"] == supplier_id:
+                stamp = datetime.combine(event["date"], datetime.min.time())
+                for name, amount, kind in (("Purchase", event["sign"] * _money(values["total_amount"]), "purchase"),
+                                          ("Payment at purchase", -event["sign"] * _money(values["paid_amount"]), "purchase_payment")):
+                    if amount:
+                        purchase_effects.append((event["purchase_id"], stamp, amount,
+                            f"{name} {values['invoice_number']}: {event['action']}", kind))
         payments = SupplierPayment.query.filter_by(supplier_id=supplier_id).order_by(
             SupplierPayment.payment_date.asc(), SupplierPayment.id.asc()
         ).all()
@@ -911,7 +924,7 @@ def get_supplier_ledger(supplier_id: int):
                 manual_adjustment_total += _money(line.credit_amount) - _money(line.debit_amount)
 
         # opening_balance is used by this app as CURRENT payable.
-        derived_opening_balance = _money(supplier.opening_balance) - manual_adjustment_total
+        derived_opening_balance = _money(supplier.opening_balance) - manual_adjustment_total - sum((row[2] for row in purchase_effects), _MONEY_ZERO)
 
         initial_paid_at_purchase_by_id: dict[int, Decimal] = {}
         for purchase in purchases:
@@ -969,6 +982,11 @@ def get_supplier_ledger(supplier_id: int):
                     debit=initial_paid_at_purchase,
                     credit=_MONEY_ZERO,
                 )
+
+        for position, (purchase_id, stamp, delta, description, kind) in enumerate(purchase_effects):
+            _append_ledger_row(ledger_entries,sort_at=stamp,sequence=10,source_id=position,
+                date_value=stamp,description=description,reference_type=kind,reference_id=purchase_id,
+                debit=max(-delta,_MONEY_ZERO),credit=max(delta,_MONEY_ZERO))
 
         for payment in payments:
             notes_suffix = f" - {payment.notes}" if getattr(payment, "notes", None) else ""

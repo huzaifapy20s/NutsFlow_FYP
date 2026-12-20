@@ -30,6 +30,11 @@ def bill_change_context(sale_id):
     return dict(expected_revision=SaleService.serialize_sale(db.session.get(Sale,sale_id))["revision"],reason="Correcting an incorrectly recorded bill",stock_recovery_confirmed=True,payment_correction_confirmed=True)
 
 
+def purchase_change_context(purchase_id):
+    return dict(expected_revision=PurchaseService.serialize_purchase(db.session.get(Purchase,purchase_id))["revision"],
+                reason="Correcting an incorrectly recorded purchase", payment_correction_confirmed=True)
+
+
 def move_bill_date(sale_id, stamp):
     from app.models import SaleAudit
     db.session.get(Sale,sale_id).sale_date=stamp
@@ -267,7 +272,7 @@ class CommerceTests(unittest.TestCase):
     def test_purchase_edit_delete_reverses_stock_payables_cash_and_ledger(self):
         opening_cash = self.cash.current_balance
         purchase = self.purchase(paid_amount="1000", payment_account_id=self.cash.id)
-        updated = PurchaseService.update_purchase(purchase["id"], {"purchase_items": [{"item_id": self.item.id,
+        updated = PurchaseService.update_purchase(purchase["id"], {**purchase_change_context(purchase["id"]), "purchase_items": [{"item_id": self.item.id,
             "quantity": "25", "selected_unit": "kg", "unit_cost": "2000"}], "paid_amount": "2000"}, self.user_id)
         self.assertEqual(updated["id"], purchase["id"])
         self.assertEqual(self.item.stock_quantity, D("25000"))
@@ -275,7 +280,7 @@ class CommerceTests(unittest.TestCase):
         self.assertEqual(self.supplier.opening_balance, D("48000"))
         self.assertEqual(self.cash.current_balance, opening_cash - D("2000"))
         self.assert_balanced()
-        PurchaseService.delete_purchase(purchase["id"], self.user_id)
+        PurchaseService.delete_purchase(purchase["id"], self.user_id, purchase_change_context(purchase["id"]))
         self.assertEqual(self.item.stock_quantity, D("0"))
         self.assertEqual(self.supplier.opening_balance, D("0"))
         self.assertEqual(self.cash.current_balance, opening_cash)
@@ -289,7 +294,7 @@ class CommerceTests(unittest.TestCase):
         self.sale()
         stock = self.item.stock_quantity
         with self.assertRaises(ValueError):
-            PurchaseService.delete_purchase(purchase["id"], self.user_id)
+            PurchaseService.delete_purchase(purchase["id"], self.user_id, purchase_change_context(purchase["id"]))
         self.assertEqual(self.item.stock_quantity, stock)
         self.assertEqual(Purchase.query.count(), 1)
 
@@ -297,7 +302,7 @@ class CommerceTests(unittest.TestCase):
         purchase = self.purchase()
         sale = self.sale()
         SaleService.delete_sale(sale["id"], self.user_id, bill_change_context(sale["id"]))
-        PurchaseService.delete_purchase(purchase["id"], self.user_id)
+        PurchaseService.delete_purchase(purchase["id"], self.user_id, purchase_change_context(purchase["id"]))
         self.assertEqual(self.item.stock_quantity, D("0"))
         self.assertEqual(self.supplier.opening_balance, D("0"))
         self.assert_balanced()

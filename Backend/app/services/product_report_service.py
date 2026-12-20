@@ -31,6 +31,8 @@ def allocated_lines(invoice, lines):
 
 
 def invoices(model, filters):
+    if model == Purchase:
+        return purchase_invoices(filters)
     if model == Sale:
         from types import SimpleNamespace
         from datetime import datetime, time
@@ -75,7 +77,38 @@ def invoices(model, filters):
     return query.order_by(model.id).all()
 
 
+def purchase_invoices(filters):
+    from datetime import datetime, time
+    from types import SimpleNamespace
+    from app.models import db
+    from app.services.purchase_history_service import posted_purchase_events
+    audited_ids, events = posted_purchase_events()
+    rows = Purchase.query.filter(Purchase.purchase_status == "completed", ~Purchase.id.in_(audited_ids)).all()
+    for event in events:
+        values, sign = event["values"], event["sign"]
+        lines = []
+        for source in values["purchase_items"]:
+            item = db.session.get(Item, source["item_id"])
+            lines.append(SimpleNamespace(item=item, item_id=item.id, base_unit=source["base_unit"],
+                quantity=sign * Decimal(source["base_quantity"]), line_total=sign * Decimal(source["line_total"]),
+                parent_product_id_snapshot=source.get("parent_product_id"), category_id_snapshot=source.get("category_id"),
+                variety_id_snapshot=source.get("variety_id"), grade_id_snapshot=source.get("grade_id"),
+                parent_name_snapshot=source.get("parent_product_name"), category_snapshot=source.get("category")))
+        rows.append(SimpleNamespace(purchase_date=datetime.combine(event["date"], time.min),
+            subtotal=sign * Decimal(values["subtotal"]), total_amount=sign * Decimal(values["total_amount"]), purchase_items=lines))
+    start = parse_date_value(filters["date_from"], "date_from") if filters.get("date_from") else None
+    end = parse_date_value(filters["date_to"], "date_to") if filters.get("date_to") else None
+    return [row for row in rows if (not start or row.purchase_date.date() >= start) and (not end or row.purchase_date.date() <= end)]
+
+
 class ProductReportService:
+    @staticmethod
+    def period_purchases():
+        totals = defaultdict(lambda: Decimal("0"))
+        for purchase in purchase_invoices({}):
+            totals[purchase.purchase_date.date().isoformat()] += purchase.total_amount
+        return [{"period":key,"total_purchases":str(money(value))} for key,value in sorted(totals.items(), reverse=True)]
+
     @staticmethod
     def report(filters=None):
         filters = filters or {}

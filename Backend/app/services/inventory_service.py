@@ -117,8 +117,29 @@ class InventoryService:
             movement_type=MovementType.PURCHASE).all()
         if not original:
             raise ValueError("Cannot reverse purchase: original stock movement is missing; reconcile this historical purchase first.")
-        first_id = min(m.id for m in original)
+        expected = defaultdict(lambda: [Decimal("0"), Decimal("0")])
+        for line in purchase.purchase_items:
+            expected[line.item_id][0] += line.quantity
+            expected[line.item_id][1] += line.quantity * line.unit_cost
+        effective = defaultdict(lambda: [Decimal("0"), Decimal("0")])
+        for movement in StockMovement.query.filter_by(reference_type=ReferenceType.PURCHASE, reference_id=purchase.id):
+            if movement.unit_cost is None:
+                raise ValueError("Original inventory cost is unavailable. Reconcile this legacy purchase first.")
+            sign = -1 if movement.movement_type == MovementType.ADJUSTMENT_OUT else 1
+            effective[movement.item_id][0] += sign * movement.quantity
+            effective[movement.item_id][1] += sign * movement.quantity * movement.unit_cost
+        if any(effective[key][0] != expected[key][0] or abs(effective[key][1] - expected[key][1]) > Decimal("0.005")
+               for key in set(expected) | set(effective)):
+            raise ValueError("Original stock movements do not match this purchase. Reconcile it before correction or cancellation.")
         for item_id in sorted({line.item_id for line in purchase.purchase_items}):
+            count = sum(line.item_id == item_id for line in purchase.purchase_items)
+            current = sorted((movement for movement in original if movement.item_id == item_id), key=lambda movement:movement.id, reverse=True)[:count]
+            if (len(current) != count or sum((row.quantity for row in current), Decimal("0")) != expected[item_id][0]
+                    or abs(sum((row.quantity * row.unit_cost for row in current), Decimal("0")) - expected[item_id][1]) > Decimal("0.005")):
+                raise ValueError("The effective purchase stock posting is unavailable. Reconcile this purchase first.")
+            # Corrections can add an SKU that already had stock. Only activity
+            # after that SKU's current posting can depend on this contribution.
+            first_id = min(row.id for row in current)
             later = StockMovement.query.filter(
                 StockMovement.item_id == item_id, StockMovement.id > first_id,
                 ~((StockMovement.reference_type == ReferenceType.PURCHASE) &
@@ -127,12 +148,14 @@ class InventoryService:
             # no quantity/value effect. They do not prevent a safe reversal.
             effects = defaultdict(lambda: [Decimal("0"), Decimal("0")])
             for movement in later:
+                if movement.unit_cost is None:
+                    raise ValueError("This purchase has subsequent stock activity and cannot be edited or cancelled safely.")
                 sign = Decimal("-1") if movement.movement_type in (MovementType.SALE, MovementType.ADJUSTMENT_OUT) else Decimal("1")
                 effect = effects[(movement.reference_type, movement.reference_id)]
                 effect[0] += sign * movement.quantity
                 effect[1] += sign * movement.quantity * (movement.unit_cost or Decimal("0"))
             if any(quantity != 0 or value != 0 for quantity, value in effects.values()):
-                raise ValueError("Cannot edit/delete a purchase with subsequent stock activity. Reverse later transactions first.")
+                raise ValueError("This purchase has subsequent stock activity and cannot be edited or cancelled safely.")
         for line in purchase.purchase_items:
             item = line.item
             remaining = item.stock_quantity - line.quantity

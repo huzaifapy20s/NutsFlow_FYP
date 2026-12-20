@@ -1,3 +1,5 @@
+import { PurchaseHistory, PurchaseCancelModal } from "../../components/PurchaseSafety";
+import { printPurchaseInvoice } from "../../utils/purchaseInvoice";
 import usePurchasePreview from "../../hooks/usePurchasePreview";
 import "./purchases.css";
 import ModalFrame from "../../components/common/ModalFrame";
@@ -12,7 +14,7 @@ import VariantForm from "../../components/VariantForm";
 import VariantPicker from "../../components/VariantPicker";
 import { unitFactor, calculateLine, sumMoney, invoiceTotals, stockDisplay } from "../../utils/uom";
 import ActionMenu from "../../components/ActionMenu";
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import axiosClient from "../../api/axiosClient";
 import {
@@ -24,7 +26,6 @@ import {
   Eye,
   Pencil,
   Plus,
-  RotateCcw,
   Save,
   Search,
   Trash2,
@@ -33,11 +34,8 @@ import {
 } from "lucide-react";
 import {
   addPurchaseLine,
-  clearDeletedPurchase,
-  deletePurchase,
   removePurchaseLine,
   resetPurchaseDraft,
-  restorePurchase,
   setPurchaseDraft,
   setPurchaseField,
   submitPurchase,
@@ -83,7 +81,7 @@ function PurchaseStatus({ due }) {
 
 export default function PurchasePage() {
   const dispatch = useDispatch();
-  const { draft, submitting, error, deletedPurchase } = useSelector((state) => state.purchases);
+  const { draft, submitting, error } = useSelector((state) => state.purchases);
   const { list: suppliers } = useSelector((state) => state.suppliers);
   const { list: items } = useSelector((state) => state.items);
   const { financialAccounts, chartAccounts } = useSelector((state) => state.accounts);
@@ -114,6 +112,8 @@ export default function PurchasePage() {
     setCreatingForLine(null);
   };
   const [selectedPurchase, setSelectedPurchase] = useState(null);
+  const [purchaseTab, setPurchaseTab] = useState("Details");
+  const [cancelPurchaseId, setCancelPurchaseId] = useState(null);
   const [activeActionPurchase, setActiveActionPurchase] = useState(null);
   const [loadingPurchaseId, setLoadingPurchaseId] = useState(null);
   const [viewError, setViewError] = useState(null);
@@ -129,7 +129,6 @@ export default function PurchasePage() {
     document.body.style.overflow = "hidden";
     return () => { document.body.style.overflow = previousOverflow; };
   }, [isPurchaseModalOpen]);
-  const undoTimerRef = useRef(null);
 
   const [sort, setSort] = useState("id:desc");
   const [listingFilters, setListingFilters] = useState({});
@@ -157,19 +156,10 @@ export default function PurchasePage() {
     purchase_items: purchaseLines.map((row, row_index) => ({ ...row, row_index })).filter(row => row.item_id),
   }, admin && isPurchaseModalOpen && !editingId && previewReady);
 
-  const clearUndo = () => {
-    if (undoTimerRef.current) {
-      clearTimeout(undoTimerRef.current);
-      undoTimerRef.current = null;
-    }
-    dispatch(clearDeletedPurchase());
-  };
-
   useEffect(() => {
     if (!isPurchaseModalOpen) return;
     dispatch(fetchSuppliers()); dispatch(fetchItems()); dispatch(fetchFinancialAccounts()); dispatch(fetchChartOfAccounts());
   }, [dispatch, isPurchaseModalOpen]);
-  useEffect(() => () => { clearTimeout(undoTimerRef.current); dispatch(clearDeletedPurchase()); }, [dispatch]);
 
   const handleOpenCreateModal = () => {
     setPendingPaymentType("");
@@ -180,7 +170,6 @@ export default function PurchasePage() {
     setSelectedPurchase(null);
     setViewError(null);
     setActiveActionPurchase(null);
-    clearUndo();
     setIsPurchaseModalOpen(true);
   };
 
@@ -193,6 +182,7 @@ export default function PurchasePage() {
 
   const handleSubmit = async (event) => {
     event.preventDefault();
+    if (submitting) return;
     setPaymentError("");
     if (totalsError) { setPaymentError(totalsError); return; }
     const invalid = purchaseLines.map(purchaseCalculation).find(line => line.error);
@@ -238,7 +228,8 @@ export default function PurchasePage() {
     }
   };
 
-  const handleView = async (purchaseId) => {
+  const handleView = async (purchaseId, tab = "Details") => {
+    setPurchaseTab(tab);
     setSelectedPurchase(null);
     setViewError(null);
     setLoadingPurchaseId(purchaseId);
@@ -271,87 +262,21 @@ export default function PurchasePage() {
     try {
       const response = await axiosClient.get(`/api/purchases/${purchaseId}`);
       const purchase = response.data.data;
+      if (purchase.purchase_status !== "completed") throw new Error("Cancelled purchases cannot be edited.");
       dispatch(setPurchaseDraft({
+        expected_revision: purchase.revision, reason: "", original_paid: purchase.paid_amount,
         ...purchase,
         supplier_id: purchase.supplier?.id || "",
         payment_account_id: purchase.payment_account_id || "",
       }));
       setEditingId(purchaseId);
       setPendingPaymentType("");
-        setPaymentError("");
-      clearUndo();
+      setPaymentError("");
       setIsPurchaseModalOpen(true);
     } catch (error) {
       setViewError(error.response?.data?.message || "Unable to load purchase for editing.");
     } finally {
       setLoadingPurchaseId(null);
-    }
-  };
-
-  const handleDelete = async (purchase) => {
-    const confirmed = window.confirm(
-      `Delete purchase ${purchase.invoice_number || `#${purchase.id}`} from ${purchase.supplier_name || "supplier"}? This action can be undone for 5 seconds.`
-    );
-    if (!confirmed) {
-      return;
-    }
-
-    try {
-      const response = await axiosClient.get(`/api/purchases/${purchase.id}`);
-      const fullPurchase = response.data.data;
-
-      const resultAction = await dispatch(deletePurchase({
-        purchaseId: purchase.id,
-        purchaseData: {
-          supplier_id: fullPurchase.supplier?.id || fullPurchase.supplier_id,
-          payment_account_id: fullPurchase.payment_account_id,
-          invoice_number: fullPurchase.invoice_number,
-          discount_amount: fullPurchase.discount_amount,
-          paid_amount: fullPurchase.paid_amount,
-          payment_method: fullPurchase.payment_method,
-          notes: fullPurchase.notes,
-          tax_amount: fullPurchase.tax_amount,
-          purchase_items: fullPurchase.purchase_items || [],
-        }
-      }));
-
-      if (deletePurchase.fulfilled.match(resultAction)) {
-        await listing.reload();
-        await dispatch(fetchSuppliers());
-        await dispatch(fetchSupplierAccounts());
-        dispatch(fetchItems());
-        setActiveActionPurchase(null);
-        if (selectedPurchase?.id === purchase.id) {
-          setSelectedPurchase(null);
-        }
-        undoTimerRef.current = setTimeout(() => {
-          clearUndo();
-        }, 5000);
-      }
-    } catch (error) {
-      setViewError(error.response?.data?.message || "Unable to delete purchase.");
-    }
-  };
-
-  const handleUndo = async () => {
-    if (!deletedPurchase) {
-      return;
-    }
-
-    try {
-      const resultAction = await dispatch(restorePurchase(deletedPurchase));
-
-      if (restorePurchase.fulfilled.match(resultAction)) {
-        await listing.reload();
-        await dispatch(fetchSuppliers());
-        await dispatch(fetchSupplierAccounts());
-        dispatch(fetchItems());
-        clearUndo();
-      } else {
-        setViewError(resultAction.payload || "Failed to restore purchase.");
-      }
-    } catch {
-      setViewError("Error restoring purchase. Please try again.");
     }
   };
 
@@ -361,8 +286,22 @@ export default function PurchasePage() {
     setIsPurchaseModalOpen(false);
   };
 
+  const refreshPurchaseData = () => {
+    listing.reload();dispatch(fetchSuppliers());dispatch(fetchSupplierAccounts());
+    dispatch(fetchItems());dispatch(fetchFinancialAccounts());
+    if (selectedPurchase) void handleView(selectedPurchase.id, purchaseTab);
+  };
+  const handlePrint = async purchaseId => {
+    setActiveActionPurchase(null);
+    try {
+      const response = await axiosClient.get(`/api/purchases/${purchaseId}`);
+      printPurchaseInvoice(response.data.data);
+    } catch(error) {setViewError(error.response?.data?.message || "Unable to print purchase invoice.");}
+  };
+
   return (
     <div className="space-y-6">
+      {cancelPurchaseId && <PurchaseCancelModal purchaseId={cancelPurchaseId} onClose={()=>setCancelPurchaseId(null)} onSaved={refreshPurchaseData}/>}
       <CompactPageHeader title="Purchases" subtitle="Supplier invoices and payments" />
 
       <section className="stats-grid">
@@ -372,30 +311,6 @@ export default function PurchasePage() {
         <PurchaseMetric title="Bills With Due" value={purchaseStats.purchasesWithDue} helper="Purchases with balance due" icon={AlertCircle} />
         <PurchaseMetric title="Supplier Balance Due" value={formatCurrency(purchaseStats.totalDue)} icon={BadgeDollarSign} />
       </section>
-
-      {deletedPurchase ? (
-        <section className="rounded-2xl border border-amber-200 bg-amber-50 p-4 shadow-sm">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white text-amber-700 shadow-sm">
-                <RotateCcw size={18} />
-              </div>
-              <div>
-                <p className="text-sm font-semibold text-slate-900">Purchase deleted</p>
-                <p className="text-sm text-slate-600">You can undo this action within 5 seconds.</p>
-              </div>
-            </div>
-            <div className="flex gap-2">
-              <button type="button" className="secondary-btn" onClick={handleUndo}>
-                Undo
-              </button>
-              <button type="button" className="secondary-btn" onClick={clearUndo}>
-                Dismiss
-              </button>
-            </div>
-          </div>
-        </section>
-      ) : null}
 
       {viewError ? (
         <section className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700 shadow-sm">
@@ -413,7 +328,7 @@ export default function PurchasePage() {
         <SearchToolbar value={searchTerm} onChange={value => { setSearchTerm(value); setActiveActionPurchase(null); }} placeholder="Search invoice, supplier or amount..." count={listing.pagination?.total_records} sort={sort} onSort={setSort} sortOptions={[["id:desc","Latest first"],["id:asc","Oldest first"],["date:desc","Latest date"],["total_amount:desc","Highest value"]]}>
           <button type="button" className="primary-btn" onClick={handleOpenCreateModal}><Plus size={14} />New Purchase</button>
         </SearchToolbar>
-        <div className="filter-bar"><label>From<input type="date" aria-label="Purchases from" value={listingFilters.date_from || ""} onChange={event => setListingFilters(current => ({ ...current, date_from: event.target.value }))} /></label><label>To<input type="date" aria-label="Purchases to" value={listingFilters.date_to || ""} onChange={event => setListingFilters(current => ({ ...current, date_to: event.target.value }))} /></label><select aria-label="Purchase payment status" value={listingFilters.payment_status || ""} onChange={event => setListingFilters(current => ({ ...current, payment_status: event.target.value }))}><option value="">All payment statuses</option><option value="due">With balance due</option><option value="paid">Fully paid</option></select>{Object.values(listingFilters).some(Boolean) && <button type="button" className="clear-filters" onClick={() => setListingFilters({})}>Clear filters</button>}</div>
+        <div className="filter-bar"><label>From<input type="date" aria-label="Purchases from" value={listingFilters.date_from || ""} onChange={event => setListingFilters(current => ({ ...current, date_from: event.target.value }))} /></label><label>To<input type="date" aria-label="Purchases to" value={listingFilters.date_to || ""} onChange={event => setListingFilters(current => ({ ...current, date_to: event.target.value }))} /></label><select aria-label="Purchase payment status" value={listingFilters.payment_status || ""} onChange={event => setListingFilters(current => ({ ...current, payment_status: event.target.value }))}><option value="">All payment statuses</option><option value="due">With balance due</option><option value="paid">Fully paid</option></select><select aria-label="Purchase transaction status" value={listingFilters.transaction_status || ""} onChange={event=>setListingFilters(current=>({...current,transaction_status:event.target.value}))}><option value="">All purchase statuses</option><option value="completed">Completed</option><option value="cancelled">Cancelled</option></select>{Object.values(listingFilters).some(Boolean) && <button type="button" className="clear-filters" onClick={() => setListingFilters({})}>Clear filters</button>}</div>
         <ListFeedback list={listing} />
         {listing.error || (listing.loading && !filteredPurchases.length) ? null : filteredPurchases.length ? (
           <div className="">
@@ -456,7 +371,7 @@ export default function PurchasePage() {
                           {purchase.invoice_number || `INV-${purchase.id}`}
                         </button>
                         <div className="mt-1 flex items-center gap-2">
-                          <PurchaseStatus due={purchase.balance_due} />
+                          <span className="text-[10px] text-slate-500">{purchase.purchase_status === "cancelled" ? "Cancelled" : "Completed"}</span><PurchaseStatus due={purchase.balance_due} />
                         </div>
                       </td>
                       <td className="px-5 py-4 align-middle">
@@ -524,9 +439,12 @@ export default function PurchasePage() {
                                   <Eye size={16} />
                                   View
                                 </button>
+                                <button type="button" className="secondary-btn" onClick={()=>handlePrint(purchase.id)}>Print Invoice</button>
+                                <button type="button" className="secondary-btn" onClick={()=>handleView(purchase.id,"History")}>View History</button>
                                 <button
                                   type="button"
                                   className="flex items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium text-slate-700 transition hover:bg-slate-100"
+                                  style={{display:admin && purchase.purchase_status === "completed" ? undefined : "none"}}
                                   onClick={() => {
                                     handleEdit(purchase.id);
                                     setActiveActionPurchase(null);
@@ -538,13 +456,14 @@ export default function PurchasePage() {
                                 <button
                                   type="button"
                                   className="flex items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium text-red-600 transition hover:bg-red-50"
+                                  style={{display:admin && purchase.purchase_status === "completed" ? undefined : "none"}}
                                   onClick={() => {
-                                    handleDelete(purchase);
+                                    setCancelPurchaseId(purchase.id);
                                     setActiveActionPurchase(null);
                                   }}
                                 >
                                   <Trash2 size={16} />
-                                  Delete
+                                  Cancel Purchase
                                 </button>
                               </div>
                             </div>
@@ -758,6 +677,14 @@ export default function PurchasePage() {
                   {paymentError ? <p role="alert" className="mt-2 text-sm text-red-600">{paymentError}</p> : null}
 
                 </div>
+                  {editingId && <div>
+                    <label className="label" htmlFor="purchase-correction-reason">Correction reason</label>
+                    <input id="purchase-correction-reason" required value={draft.reason || ""} onChange={event=>dispatch(setPurchaseField({field:"reason",value:event.target.value}))}/>
+                    {draftPaidAmount < Number(draft.original_paid) && <label className="mt-3 flex items-start gap-2 text-xs">
+                      <input type="checkbox" required checked={Boolean(draft.payment_correction_confirmed)} onChange={event=>dispatch(setPurchaseField({field:"payment_correction_confirmed",value:event.target.checked}))}/>
+                      The recorded payment was incorrect or the supplier refund has already been received and settled.
+                    </label>}
+                  </div>}
                   {error ? <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs font-medium text-red-700">{error}</p> : null}
                 </div>
                 <div className="shrink-0 space-y-2 border-t border-slate-200 bg-white p-4">
@@ -785,8 +712,10 @@ export default function PurchasePage() {
                 </h3>
                 <p className="mt-1 text-sm text-slate-500">
                   {selectedPurchase.supplier?.supplier_name || selectedPurchase.supplier_name || "Supplier"}
+                  {" · "}{selectedPurchase.purchase_status === "cancelled" ? "Cancelled" : "Completed"}
                 </p>
               </div>
+              <button type="button" className="secondary-btn" onClick={()=>printPurchaseInvoice(selectedPurchase)}>Print Invoice</button>
               <button
                 type="button"
                 className="rounded-xl border border-slate-200 bg-white p-2 text-slate-500 transition hover:bg-slate-50 hover:text-slate-900"
@@ -798,6 +727,8 @@ export default function PurchasePage() {
             </div>
 
             <div className="max-h-[calc(92vh-96px)] overflow-y-auto p-6">
+              <nav className="mb-3 flex gap-2">{["Details","History"].map(tab=><button key={tab} type="button" className={purchaseTab===tab?"primary-btn":"secondary-btn"} onClick={()=>setPurchaseTab(tab)}>{tab}</button>)}</nav>
+              {purchaseTab === "History" ? <PurchaseHistory purchaseId={selectedPurchase.id}/> : <>
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 <DetailBlock label="Purchase ID" value={selectedPurchase.id || "-"} />
                 <DetailBlock label="Purchase Date" value={formatDate(selectedPurchase.purchase_date)} />
@@ -841,6 +772,8 @@ export default function PurchasePage() {
                   </table></ResponsiveTable>
                 </div>
               </div>
+              {selectedPurchase.cancellation_reason && <p className="mt-3 text-xs text-rose-700">Cancelled: {selectedPurchase.cancellation_reason}</p>}
+              </>}
             </div>
           </div>
         </ModalFrame>

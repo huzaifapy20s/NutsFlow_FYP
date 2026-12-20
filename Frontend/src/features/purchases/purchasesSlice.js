@@ -1,5 +1,5 @@
 import { formatInputDecimal } from "../../utils/formatters";
-import { createAsyncThunk, createSlice } from "@reduxjs/toolkit";
+import { createAsyncThunk, createSlice, nanoid } from "@reduxjs/toolkit";
 import axiosClient from "../../api/axiosClient";
 
 const initialDraft = {
@@ -12,6 +12,7 @@ const initialDraft = {
   notes: "",
   purchase_items: [{ item_id: "", quantity: "0.00", unit_cost: "0.00" }],
 };
+const newDraft = () => ({...initialDraft, request_key:nanoid(), purchase_items:initialDraft.purchase_items.map(row=>({...row}))});
 
 export const fetchPurchases = createAsyncThunk("purchases/fetchPurchases", async (_, { rejectWithValue }) => {
   try {
@@ -44,37 +45,14 @@ export const updatePurchase = createAsyncThunk(
   }
 );
 
-export const deletePurchase = createAsyncThunk("purchases/deletePurchase", async ({ purchaseId, purchaseData }, { rejectWithValue }) => {
-  try {
-    await axiosClient.delete(`/api/purchases/${purchaseId}`);
-    return { purchaseId, purchaseData };
-  } catch (error) {
-    return rejectWithValue(error.response?.data?.message || "Failed to delete purchase.");
-  }
-});
-
-export const restorePurchase = createAsyncThunk("purchases/restorePurchase", async (purchaseData, { rejectWithValue }) => {
-  try {
-    // Remove id field if it exists to create a new purchase
-    const cleanData = { ...purchaseData };
-    delete cleanData.id;
-    const response = await axiosClient.post("/api/purchases", cleanData);
-    return response.data.data;
-  } catch (error) {
-    console.error("Restore error:", error.response?.data);
-    return rejectWithValue(error.response?.data?.message || "Failed to restore purchase.");
-  }
-});
-
 const purchasesSlice = createSlice({
   name: "purchases",
   initialState: {
     list: [],
-    draft: initialDraft,
+    draft: newDraft(),
     loading: false,
     submitting: false,
     error: null,
-    deletedPurchase: null,
   },
   reducers: {
     setPurchaseField: (state, action) => {
@@ -102,10 +80,7 @@ const purchasesSlice = createSlice({
       }
     },
     resetPurchaseDraft: (state) => {
-      state.draft = initialDraft;
-    },
-    clearDeletedPurchase: (state) => {
-      state.deletedPurchase = null;
+      state.draft = newDraft();
     },
   },
   extraReducers: (builder) => {
@@ -123,7 +98,7 @@ const purchasesSlice = createSlice({
       })
       .addCase(submitPurchase.fulfilled, (state) => {
         state.submitting = false;
-        state.draft = initialDraft;
+        state.draft = newDraft();
       })
       .addCase(submitPurchase.rejected, (state, action) => {
         state.submitting = false;
@@ -135,39 +110,15 @@ const purchasesSlice = createSlice({
       })
       .addCase(updatePurchase.fulfilled, (state) => {
         state.submitting = false;
-        state.draft = initialDraft;
+        state.draft = newDraft();
       })
       .addCase(updatePurchase.rejected, (state, action) => {
         state.submitting = false;
-        state.error = action.payload;
-      })
-      .addCase(deletePurchase.pending, (state) => {
-        state.loading = true;
-        state.error = null;
-      })
-      .addCase(deletePurchase.fulfilled, (state, action) => {
-        state.loading = false;
-        state.deletedPurchase = action.payload.purchaseData;
-      })
-      .addCase(deletePurchase.rejected, (state, action) => {
-        state.loading = false;
-        state.error = action.payload;
-      })
-      .addCase(restorePurchase.pending, (state) => {
-        state.loading = true;
-        state.error = null;
-      })
-      .addCase(restorePurchase.fulfilled, (state) => {
-        state.loading = false;
-        state.deletedPurchase = null;
-      })
-      .addCase(restorePurchase.rejected, (state, action) => {
-        state.loading = false;
         state.error = action.payload;
       });
   },
 });
 
-export const { setPurchaseField, setPurchaseDraft, addPurchaseLine, updatePurchaseLine, removePurchaseLine, resetPurchaseDraft, clearDeletedPurchase } =
+export const { setPurchaseField, setPurchaseDraft, addPurchaseLine, updatePurchaseLine, removePurchaseLine, resetPurchaseDraft } =
   purchasesSlice.actions;
 export default purchasesSlice.reducer;

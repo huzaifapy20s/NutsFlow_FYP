@@ -127,7 +127,7 @@ class VariantTests(test_uom.CommerceTests):
         self.assertEqual(edited["item_name"], original["item_name"])
         self.assertEqual(PurchaseService.serialize_purchase(db.session.get(Purchase, purchase["id"]))["purchase_items"][0]["sku"], "ALM-AME-STD")
         SaleService.delete_sale(sale["id"], self.user_id, test_uom.bill_change_context(sale["id"]))
-        edited_purchase = PurchaseService.update_purchase(purchase["id"], {"purchase_items": [{"item_id": item.id, "quantity": "50", "selected_unit": "kg", "unit_cost": "1900"}]}, self.user_id)
+        edited_purchase = PurchaseService.update_purchase(purchase["id"], {**test_uom.purchase_change_context(purchase["id"]), "purchase_items": [{"item_id": item.id, "quantity": "50", "selected_unit": "kg", "unit_cost": "1900"}]}, self.user_id)
         historical = edited_purchase["purchase_items"][0]
         self.assertEqual(historical["sku"], "ALM-AME-STD")
         self.assertEqual(historical["item_name"], original["item_name"])

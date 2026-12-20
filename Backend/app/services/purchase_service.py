@@ -1,6 +1,11 @@
 from decimal import Decimal
+from datetime import date, datetime, timezone
+from collections import defaultdict
+import hashlib
+import json
 
-from app.models import FinancialAccount, PaymentStatus, Purchase, PurchaseItem, Supplier, db
+from app.models import (FinancialAccount, PaymentStatus, Purchase, PurchaseAudit, PurchaseItem, Supplier, db,
+                        ChartOfAccount, JournalEntry, PriceChange, StockMovement, ReferenceType, PaymentMethod)
 from app.services.accounting_service import AccountingService
 from app.services.inventory_service import InventoryService
 from app.services.invoice_number_service import InvoiceNumberService
@@ -10,7 +15,7 @@ from app.services.transaction_service import atomic_commerce, lock_items
 from app.utils.validators import parse_decimal, parse_int, require_fields
 
 
-from app.services.pricing_service import change_price
+from app.services.pricing_service import change_price, purchase_owns_price, reverse_purchase_prices, newer_price_update
 from app.services.uom_service import factor, decimal_value
 
 
@@ -127,7 +132,11 @@ class PurchaseService:
         purchase.balance_due = money(total - paid)
         purchase.payment_status = PurchaseService._resolve_payment_status(paid, total)
         purchase.purchase_status = "completed"
-        purchase.payment_method = payload.get("payment_method", purchase.payment_method)
+        method = payload.get("payment_method", purchase.payment_method)
+        try:
+            purchase.payment_method = PaymentMethod(method) if method else None
+        except ValueError as exc:
+            raise ValueError("Invalid payment method.") from exc
         purchase.notes = payload.get("notes", purchase.notes)
         purchase.purchase_items = lines
         db.session.add(purchase)
@@ -143,14 +152,31 @@ class PurchaseService:
         if account:
             account.current_balance -= paid
         supplier.opening_balance += purchase.balance_due
-        AccountingService.create_purchase_entry(purchase, created_by_id=user_id)
+        return AccountingService.create_purchase_entry(purchase, created_by_id=user_id)
 
     @staticmethod
     @atomic_commerce
     def create_purchase(payload: dict, user_id: int) -> dict:
         require_fields(payload, ["supplier_id", "purchase_items"])
-        purchase = Purchase(invoice_number=InvoiceNumberService.generate(Purchase, "PINV"), created_by_id=user_id)
-        PurchaseService._populate(purchase, payload, user_id)
+        key = payload.get("request_key") or None
+        fingerprint = None
+        if key:
+            if not isinstance(key, str) or len(key) > 80:
+                raise ValueError("Invalid request key.")
+            fingerprint = hashlib.sha256(json.dumps(
+                {k:v for k,v in payload.items() if k != "request_key"},
+                sort_keys=True, default=str, separators=(",", ":")
+            ).encode()).hexdigest()
+            existing = Purchase.query.filter_by(request_key=key).first()
+            if existing:
+                creation = PurchaseAudit.query.filter_by(purchase_id=existing.id, action="created").first()
+                if existing.created_by_id != user_id or not creation or creation.new_values.get("request_fingerprint") != fingerprint:
+                    raise ValueError("This request already saved a different purchase. Reload before creating another purchase.")
+                return PurchaseService.serialize_purchase(existing)
+        markers = PurchaseService.audit_markers()
+        purchase = Purchase(invoice_number=InvoiceNumberService.generate(Purchase, "PINV"), created_by_id=user_id, request_key=key)
+        journal = PurchaseService._populate(purchase, payload, user_id)
+        PurchaseService.audit(purchase, "created", user_id, markers=markers, journal=journal, fingerprint=fingerprint)
         db.session.commit()
         return PurchaseService.serialize_purchase(purchase)
 
@@ -159,80 +185,200 @@ class PurchaseService:
         if purchase.purchase_status == "cancelled":
             raise ValueError("This purchase has already been cancelled.")
         if purchase.supplier_payments:
-            raise ValueError("Reverse linked supplier payments before editing or deleting this purchase.")
+            raise ValueError("Resolve linked supplier payments before editing or cancelling this purchase.")
         InventoryService.reverse_purchase_stock(purchase, user_id)
-        from app.models import PriceChange
-        for item_id in {line.item_id for line in purchase.purchase_items}:
-            item = next(line.item for line in purchase.purchase_items if line.item_id == item_id)
-            for kind in ("purchase", "sale"):
-                last = PriceChange.query.filter_by(item_id=item_id, kind=kind).order_by(PriceChange.id.desc()).first()
-                if last and last.source == "purchase" and last.reference_id == purchase.id and last.old_rate is not None:
-                    first = PriceChange.query.filter_by(item_id=item_id, kind=kind, source="purchase", reference_id=purchase.id).order_by(PriceChange.id).first()
-                    change_price(item, kind, first.old_rate, "purchase reversal", user_id, purchase.id)
-
-        AccountingService.reverse_purchase_entry(purchase, user_id)
+        reverse_purchase_prices(purchase, user_id)
+        reversal = AccountingService.reverse_purchase_entry(purchase, user_id)
         purchase.supplier.opening_balance -= purchase.balance_due
         if purchase.payment_account:
             purchase.payment_account.current_balance += purchase.paid_amount
+        return reversal
 
     @staticmethod
     @atomic_commerce
     def update_purchase(purchase_id: int, payload: dict, user_id: int) -> dict:
-        purchase = Purchase.query.filter_by(id=purchase_id).with_for_update().first()
+        purchase = Purchase.query.filter_by(id=purchase_id).with_for_update().populate_existing().first()
         if not purchase:
             raise LookupError("Purchase not found.")
-        rows = payload.get("purchase_items")
-        if not isinstance(rows, list) or not rows:
-            raise ValueError("purchase_items must be a non-empty list.")
+        PurchaseService.check_change(purchase, payload)
+        old = PurchaseService.serialize_purchase(purchase)
+        markers = PurchaseService.audit_markers()
+        if not PurchaseService.financial_change(purchase, payload):
+            if "notes" in payload:
+                purchase.notes = payload["notes"]
+            PurchaseService.audit(purchase, "edited", user_id, old=old, reason=payload["reason"], markers=markers)
+            db.session.commit()
+            return PurchaseService.serialize_purchase(purchase)
+        if purchase.supplier_payments:
+            raise ValueError("Resolve linked supplier payments before editing or cancelling this purchase.")
+        if parse_decimal(payload.get("paid_amount", purchase.paid_amount), "paid_amount") < purchase.paid_amount and payload.get("payment_correction_confirmed") is not True:
+            raise ValueError("Confirm the original payment was incorrect or the supplier refund has already been received and settled.")
+        rows = payload.get("purchase_items", [
+            dict(item_id=line.item_id, quantity=str(line.entered_quantity), selected_unit=line.selected_unit,
+                 pricing_unit=line.pricing_unit, unit_cost=str(line.purchase_rate)) for line in purchase.purchase_items])
+        payload = {**payload, "purchase_items": [dict(row) for row in rows]}
+        rows = payload["purchase_items"]
         lock_items([line.item_id for line in purchase.purchase_items] + [row["item_id"] for row in rows])
+        # Validate submitted rates before an undo changes live defaults.
+        PurchaseService._build_lines(rows)
         old_identity = {line.item_id: {name: getattr(line, name) for name in snapshot(line.item)} for line in purchase.purchase_items}
-        # Validate the user's snapshot before reversal changes any live rates.
-        for row in rows:
-            if "sale_price" in row:
-                current = next((line.item for line in purchase.purchase_items if line.item_id == int(row["item_id"])), None)
-                if current is None:
-                    from app.models import Item
-                    current = db.session.get(Item, int(row["item_id"]))
-                if current and ("expected_sale_price" not in row or decimal_value(row["expected_sale_price"], zero=True) != current.sale_price):
-                    raise ValueError("Selling price changed. Reload the item and review the purchase before saving.")
-        from app.models import PriceChange
         preserve_purchase_prices = set()
         preserved_sales = {}
+        from app.models import Item
+        for row in rows:
+            if int(row["item_id"]) in old_identity:
+                continue
+            item = db.session.get(Item, int(row["item_id"]))
+            if newer_price_update(item, "purchase", purchase):
+                preserve_purchase_prices.add(item.id)
+            if "sale_price" in row and decimal_value(row["sale_price"], zero=True) != item.sale_price and newer_price_update(item, "sale", purchase):
+                raise ValueError("A newer selling price exists. Update that price from Items instead of this older purchase.")
         for line in purchase.purchase_items:
-            last = PriceChange.query.filter_by(item_id=line.item_id, kind="purchase").order_by(PriceChange.id.desc()).first()
-            if not last or last.source != "purchase" or last.reference_id != purchase.id:
+            if not purchase_owns_price(line.item, "purchase", purchase.id):
                 preserve_purchase_prices.add(line.item_id)
-            if not any(int(row["item_id"]) == line.item_id and "sale_price" in row for row in rows):
+            relevant = [row for row in rows if int(row["item_id"]) == line.item_id]
+            for row in relevant:
+                if "sale_price" in row and decimal_value(row["sale_price"], zero=True) != line.item.sale_price and not purchase_owns_price(line.item, "sale", purchase.id):
+                    raise ValueError("A newer or independent selling price exists. Update that price from Items instead of this older purchase.")
+            if relevant and not any("sale_price" in row for row in relevant):
                 preserved_sales[line.item_id] = (line.item, line.item.sale_price)
-        PurchaseService._reverse(purchase, user_id)
+        original = PurchaseService.effective_entry(purchase)
+        reversal = PurchaseService._reverse(purchase, user_id)
         for item, value in preserved_sales.values():
             change_price(item, "sale", value, "purchase edit", user_id, purchase.id)
-        # Reversal can restore this purchase's prior price. The snapshot above
-        # was validated under the same locks, so use the post-reversal rate.
-        rows = [dict(row) for row in rows]
         for row in rows:
             if "sale_price" in row:
                 from app.models import Item
                 row["expected_sale_price"] = str(db.session.get(Item, int(row["item_id"])).sale_price)
-        payload = {**payload, "purchase_items": rows}
         purchase.purchase_items.clear()
         db.session.flush()
-        PurchaseService._populate(purchase, payload, user_id, preserve_purchase_prices)
+        journal = PurchaseService._populate(purchase, payload, user_id, preserve_purchase_prices)
+        journal.entry_date = date.today()
         for line in purchase.purchase_items:
             for name, value in old_identity.get(line.item_id, {}).items(): setattr(line, name, value)
+        PurchaseService.audit(purchase, "corrected", user_id, old=old, reason=payload["reason"],
+                              journal=journal, reversal=reversal, original=original, markers=markers)
         db.session.commit()
         return PurchaseService.serialize_purchase(purchase)
 
     @staticmethod
     @atomic_commerce
-    def delete_purchase(purchase_id: int, user_id: int = None) -> None:
-        purchase = Purchase.query.filter_by(id=purchase_id).with_for_update().first()
+    def cancel_purchase(purchase_id: int, payload: dict, user_id: int) -> dict:
+        purchase = Purchase.query.filter_by(id=purchase_id).with_for_update().populate_existing().first()
         if not purchase:
             raise LookupError("Purchase not found.")
+        PurchaseService.check_change(purchase, payload)
+        if purchase.supplier_payments:
+            raise ValueError("Resolve linked supplier payments before editing or cancelling this purchase.")
+        if purchase.paid_amount and payload.get("payment_correction_confirmed") is not True:
+            raise ValueError("The supplier refund or incorrect payment must be settled before cancellation; no refund is assumed.")
         lock_items([line.item_id for line in purchase.purchase_items])
-        PurchaseService._reverse(purchase, user_id or purchase.created_by_id)
+        markers = PurchaseService.audit_markers()
+        old = PurchaseService.serialize_purchase(purchase)
+        original = PurchaseService.effective_entry(purchase)
+        reversal = PurchaseService._reverse(purchase, user_id)
         purchase.purchase_status = "cancelled"
+        purchase.cancelled_at = datetime.now(timezone.utc)
+        purchase.cancelled_by_id = user_id
+        purchase.cancellation_reason = payload["reason"].strip()
+        PurchaseService.audit(purchase, "cancelled", user_id, old=old, reason=payload["reason"],
+                              reversal=reversal, original=original, markers=markers)
         db.session.commit()
+        return PurchaseService.serialize_purchase(purchase)
+
+    @staticmethod
+    def delete_purchase(purchase_id: int, user_id: int = None, payload=None):
+        if payload is None:
+            raise ValueError("Posted purchases cannot be deleted. Use Cancel Purchase with a reason and settlement confirmation.")
+        return PurchaseService.cancel_purchase(purchase_id, payload, user_id)
+
+    @staticmethod
+    def check_change(purchase, payload):
+        if purchase.purchase_status != "completed":
+            raise ValueError("Cancelled purchases cannot be changed.")
+        revision = db.session.query(db.func.max(PurchaseAudit.id)).filter_by(purchase_id=purchase.id).scalar() or 0
+        if payload.get("expected_revision") != revision:
+            raise ValueError("This purchase changed. Reload it before saving.")
+        if not isinstance(payload.get("reason"), str) or not payload["reason"].strip():
+            raise ValueError("Please enter a reason for this change.")
+        if payload.get("purchase_status", "completed") != "completed":
+            raise ValueError("Use Cancel Purchase to cancel a posted purchase.")
+
+    @staticmethod
+    def financial_change(purchase, payload):
+        if "purchase_items" in payload:
+            rows = payload["purchase_items"]
+            if not isinstance(rows, list) or not rows:
+                raise ValueError("purchase_items must be a non-empty list.")
+            if len(rows) != len(purchase.purchase_items):
+                return True
+            for row, line in zip(rows, purchase.purchase_items):
+                require_fields(row, ["item_id", "quantity", "unit_cost"])
+                current = (line.item_id, line.entered_quantity, line.purchase_rate, line.selected_unit, line.pricing_unit)
+                proposed = (parse_int(row["item_id"], "item_id"), decimal_value(row["quantity"], "quantity"),
+                            decimal_value(row["unit_cost"], "unit_cost"), row.get("selected_unit") or line.item.default_purchase_unit,
+                            row.get("pricing_unit") or line.item.purchase_pricing_unit)
+                if current != proposed:
+                    return True
+                if "sale_price" in row and decimal_value(row["sale_price"], zero=True) != line.item.sale_price:
+                    return True
+        for name in ("discount_amount", "tax_amount", "paid_amount"):
+            if name in payload and parse_decimal(payload[name], name) != getattr(purchase, name):
+                return True
+        for name in ("supplier_id", "payment_account_id", "payment_method"):
+            if name in payload:
+                value = getattr(purchase, name)
+                if str(payload[name] or "") != str(getattr(value, "value", value) or ""):
+                    return True
+        return False
+
+    @staticmethod
+    def effective_entry(purchase):
+        audit = PurchaseAudit.query.filter_by(purchase_id=purchase.id).filter(PurchaseAudit.journal_id.isnot(None)).order_by(PurchaseAudit.id.desc()).first()
+        entry = db.session.get(JournalEntry, audit.journal_id) if audit else JournalEntry.query.filter_by(purchase_id=purchase.id, reference_type=ReferenceType.PURCHASE).order_by(JournalEntry.id.desc()).first()
+        if not entry:
+            raise ValueError("Original accounting entry is unavailable. Reconcile this legacy purchase first.")
+        codes = {a.account_code:a.id for a in ChartOfAccount.query.filter(ChartOfAccount.account_code.in_(("1200", "2000"))).all()}
+        if len(codes) != 2 or (purchase.paid_amount and not purchase.payment_account):
+            raise ValueError("Original accounting accounts are unavailable. Reconcile this purchase first.")
+        expected = defaultdict(lambda: Decimal("0"))
+        expected[codes["1200"]] += purchase.total_amount
+        expected[codes["2000"]] -= purchase.balance_due
+        if purchase.paid_amount:
+            expected[purchase.payment_account.chart_account_id] -= purchase.paid_amount
+        actual = defaultdict(lambda: Decimal("0"))
+        for line in entry.lines:
+            actual[line.account_id] += line.debit_amount - line.credit_amount
+        net = defaultdict(lambda: Decimal("0"))
+        for journal in JournalEntry.query.filter_by(purchase_id=purchase.id, reference_type=ReferenceType.PURCHASE):
+            for line in journal.lines:
+                net[line.account_id] += line.debit_amount - line.credit_amount
+        compact = lambda values:{k:v for k,v in values.items() if v}
+        if compact(expected) != compact(actual) or compact(expected) != compact(net):
+            raise ValueError("This purchase's accounting does not match its saved invoice. Reconcile it before correction or cancellation.")
+        return entry
+
+    @staticmethod
+    def audit_markers():
+        return (db.session.query(db.func.max(StockMovement.id)).scalar() or 0,
+                db.session.query(db.func.max(PriceChange.id)).scalar() or 0)
+
+    @staticmethod
+    def audit(purchase, action, user_id, *, old=None, reason=None, journal=None,
+              reversal=None, original=None, markers=(0, 0), fingerprint=None):
+        db.session.flush()
+        values = PurchaseService.serialize_purchase(purchase)
+        if fingerprint:
+            values["request_fingerprint"] = fingerprint
+        movements = StockMovement.query.filter_by(reference_type=ReferenceType.PURCHASE, reference_id=purchase.id).filter(StockMovement.id > markers[0])
+        prices = PriceChange.query.filter_by(reference_id=purchase.id).filter(
+            PriceChange.id > markers[1], PriceChange.source.in_(("purchase", "purchase reversal", "purchase edit")))
+        db.session.add(PurchaseAudit(purchase_id=purchase.id, action=action, user_id=user_id,
+            old_values=old, new_values=values, reason=reason,
+            journal_id=journal.id if journal else None, reversal_id=reversal.id if reversal else None,
+            original_journal_id=original.id if original else None,
+            movement_ids=[row.id for row in movements.order_by(StockMovement.id)],
+            price_change_ids=[row.id for row in prices.order_by(PriceChange.id)]))
 
     @staticmethod
     def _resolve_payment_status(paid_amount: Decimal, total_amount: Decimal) -> PaymentStatus:
@@ -246,6 +392,10 @@ class PurchaseService:
     def serialize_purchase(purchase: Purchase) -> dict:
         return {
             "id": purchase.id,
+            "revision": db.session.query(db.func.max(PurchaseAudit.id)).filter_by(purchase_id=purchase.id).scalar() or 0,
+            "cancelled_at": purchase.cancelled_at.isoformat() if purchase.cancelled_at else None,
+            "cancelled_by_id": purchase.cancelled_by_id,
+            "cancellation_reason": purchase.cancellation_reason,
             "invoice_number": purchase.invoice_number,
             "purchase_date": purchase.purchase_date.isoformat(),
             "supplier": {
@@ -254,16 +404,17 @@ class PurchaseService:
             },
             "supplier_id": purchase.supplier.id,
             "payment_account_id": purchase.payment_account_id,
+            "payment_account": {"id":purchase.payment_account.id,"account_name":purchase.payment_account.account_name} if purchase.payment_account else None,
             "notes": purchase.notes,
-            "payment_method": purchase.payment_method.value if purchase.payment_method else None,
+            "payment_method": getattr(purchase.payment_method, "value", purchase.payment_method),
             "subtotal": str(purchase.subtotal),
             "discount_amount": str(purchase.discount_amount),
             "tax_amount": str(purchase.tax_amount),
             "total_amount": str(purchase.total_amount),
             "paid_amount": str(purchase.paid_amount),
             "balance_due": str(purchase.balance_due),
-            "payment_status": purchase.payment_status.value,
-            "purchase_status": purchase.purchase_status.value,
+            "payment_status": getattr(purchase.payment_status, "value", purchase.payment_status),
+            "purchase_status": getattr(purchase.purchase_status, "value", purchase.purchase_status),
             "purchase_items": [
                 {
                     **serialize_line(item),

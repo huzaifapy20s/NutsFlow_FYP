@@ -76,7 +76,7 @@ class AccountingService:
         return journal_entry
 
     @staticmethod
-    def create_purchase_entry(purchase, created_by_id: int) -> None:
+    def create_purchase_entry(purchase, created_by_id: int) -> JournalEntry:
         inventory_account = AccountingService.get_chart_account_by_code(SYSTEM_ACCOUNT_CODES["inventory"])
         ap_account = AccountingService.get_chart_account_by_code(SYSTEM_ACCOUNT_CODES["accounts_payable"])
 
@@ -110,7 +110,7 @@ class AccountingService:
                 }
             )
 
-        AccountingService.create_journal_entry(
+        return AccountingService.create_journal_entry(
             entry_date=purchase.purchase_date.date(),
             reference_type=ReferenceType.PURCHASE,
             reference_id=purchase.id,
@@ -209,25 +209,18 @@ class AccountingService:
                         line_description=f"Reversal of journal #{entry.id}") for line in entry.lines])
 
     @staticmethod
-    def reverse_purchase_entry(purchase, user_id=None) -> None:
-        # Reverse the net active posting; retain every original journal entry.
-        from collections import defaultdict
+    def reverse_purchase_entry(purchase, user_id=None) -> JournalEntry:
         from datetime import date
-        balances = defaultdict(lambda: Decimal("0"))
-        for entry in JournalEntry.query.filter_by(reference_type=ReferenceType.PURCHASE, reference_id=purchase.id).all():
-            for line in entry.lines:
-                balances[line.account_id] += line.debit_amount - line.credit_amount
-        lines = [{"account_id": account_id, "debit_amount": max(-balance, Decimal("0")),
-                  "credit_amount": max(balance, Decimal("0"))} for account_id, balance in balances.items() if balance]
-        if lines:
-            # Keep the invoice as it stood before an edit/cancellation, including
-            # quantities, units and applied rates, in the retained audit journal.
-            import json
-            from app.services.purchase_service import PurchaseService
-            lines[0]["line_description"] = "Original purchase snapshot: " + json.dumps(PurchaseService.serialize_purchase(purchase))
-            AccountingService.create_journal_entry(entry_date=date.today(), reference_type=ReferenceType.PURCHASE,
-                reference_id=purchase.id, purchase_id=purchase.id, description=f"Reversal of purchase {purchase.invoice_number}",
-                created_by_id=user_id or purchase.created_by_id, lines=lines)
+        from app.services.purchase_service import PurchaseService
+        entry = PurchaseService.effective_entry(purchase)
+        return AccountingService.create_journal_entry(
+            entry_date=date.today(), reference_type=ReferenceType.PURCHASE,
+            reference_id=purchase.id, purchase_id=purchase.id,
+            description=f"Purchase {purchase.invoice_number}: reversal of journal #{entry.id}",
+            created_by_id=user_id or purchase.created_by_id,
+            lines=[dict(account_id=line.account_id, debit_amount=line.credit_amount,
+                        credit_amount=line.debit_amount, line_description=f"Reversal of journal #{entry.id}")
+                   for line in entry.lines])
 
     @staticmethod
     def create_customer_payment_entry(payment, created_by_id: int) -> None:

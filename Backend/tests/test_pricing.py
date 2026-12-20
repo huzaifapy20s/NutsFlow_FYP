@@ -42,7 +42,7 @@ class PricingTests(test_uom.CommerceTests):
 
     def test_reversal_restores_reference_price(self):
         purchase = self.purchase(purchase_items=[self.line("3500", "4000", "2500")])
-        PurchaseService.delete_purchase(purchase["id"], self.user_id)
+        PurchaseService.delete_purchase(purchase["id"], self.user_id, test_uom.purchase_change_context(purchase["id"]))
         self.assertEqual(self.item.stock_quantity, D("0"))
         self.assertEqual(self.item.sale_price, D("2500"))
         self.assertEqual(self.item.purchase_price, D("1800"))
@@ -61,7 +61,7 @@ class PricingTests(test_uom.CommerceTests):
 
     def test_edit_with_current_price_snapshot(self):
         purchase = self.purchase(purchase_items=[self.line("3500", "4000", "2500")])
-        PurchaseService.update_purchase(purchase["id"], {"purchase_items": [self.line("3600", "4100", "4000")]}, self.user_id)
+        PurchaseService.update_purchase(purchase["id"], {**test_uom.purchase_change_context(purchase["id"]), "purchase_items": [self.line("3600", "4100", "4000")]}, self.user_id)
         self.assertEqual(self.item.stock_quantity, D("10000"))
         self.assertEqual(self.item.sale_price, D("4100"))
         self.assertEqual(self.item.average_cost, D("3.6"))
@@ -71,7 +71,7 @@ class PricingTests(test_uom.CommerceTests):
         purchase = self.purchase(purchase_items=[self.line("3500", "4000", "2500")])
         change_price(self.item, "sale", "4300", "manual", self.user_id)
         db.session.commit()
-        PurchaseService.delete_purchase(purchase["id"], self.user_id)
+        PurchaseService.delete_purchase(purchase["id"], self.user_id, test_uom.purchase_change_context(purchase["id"]))
         self.assertEqual(self.item.sale_price, D("4300"))
 
     def test_reference_only_item_has_no_cost_or_actual_purchase(self):
@@ -125,7 +125,7 @@ class PricingTests(test_uom.CommerceTests):
         change_price(self.item, "purchase", "2200", "manual", self.user_id)
         change_price(self.item, "sale", "3300", "manual", self.user_id)
         db.session.commit()
-        PurchaseService.update_purchase(purchase["id"], {"purchase_items": [{"item_id":self.item.id,"quantity":"20","selected_unit":"kg","unit_cost":"1900"}]}, self.user_id)
+        PurchaseService.update_purchase(purchase["id"], {**test_uom.purchase_change_context(purchase["id"]), "purchase_items": [{"item_id":self.item.id,"quantity":"20","selected_unit":"kg","unit_cost":"1900"}]}, self.user_id)
         self.assertEqual(self.item.purchase_price, D("2200"))
         self.assertEqual(self.item.sale_price, D("3300"))
 
@@ -133,7 +133,7 @@ class PricingTests(test_uom.CommerceTests):
         from app.models import Purchase, JournalEntry
         purchase = self.purchase()
         original = JournalEntry.query.first().id
-        PurchaseService.delete_purchase(purchase["id"], self.user_id)
+        PurchaseService.delete_purchase(purchase["id"], self.user_id, test_uom.purchase_change_context(purchase["id"]))
         saved = db.session.get(Purchase, purchase["id"])
         self.assertEqual(saved.purchase_status, "cancelled")
         self.assertEqual(len(saved.purchase_items), 1)
@@ -141,13 +141,13 @@ class PricingTests(test_uom.CommerceTests):
         self.assertIsNone(pricing_details(self.item)["latest_purchase_price"])
         self.assert_balanced()
         with self.assertRaises(ValueError):
-            PurchaseService.delete_purchase(purchase["id"], self.user_id)
+            PurchaseService.delete_purchase(purchase["id"], self.user_id, test_uom.purchase_change_context(purchase["id"]))
         self.assertEqual(self.item.stock_quantity, D("0"))
 
     def test_cancelled_purchase_rejects_supplier_payment(self):
         from app.services.payment_service import PaymentService
         purchase = self.purchase()
-        PurchaseService.delete_purchase(purchase["id"], self.user_id)
+        PurchaseService.delete_purchase(purchase["id"], self.user_id, test_uom.purchase_change_context(purchase["id"]))
         before = self.cash.current_balance
         with self.assertRaises(ValueError):
             PaymentService.create_supplier_payment({"supplier_id": self.supplier.id, "account_id": self.cash.id,
