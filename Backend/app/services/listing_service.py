@@ -102,9 +102,16 @@ def invoice_listing(model):
         query = query.filter((Sale.sale_status if sale else Purchase.purchase_status) == transaction_status)
     summary_query = query.filter(Sale.sale_status == "completed") if sale else query.filter(Purchase.purchase_status == "completed")
     summary = {"records": query.count(), "total_amount": total(summary_query, model.total_amount), "paid_amount": total(summary_query, model.paid_amount), "balance_due": total(summary_query, model.balance_due), "with_due": summary_query.filter(model.balance_due > 0).count(), "paid_records": summary_query.filter(model.balance_due <= 0).count()}
+    from app.models import ReturnDocument
+    returned = db.session.query(func.coalesce(func.sum(ReturnDocument.amount),0),func.coalesce(func.sum(ReturnDocument.refund),0)).filter(
+        ReturnDocument.kind == ("sales" if sale else "purchases"), ReturnDocument.status == "completed",
+        (ReturnDocument.sale_id if sale else ReturnDocument.purchase_id).in_(summary_query.with_entities(model.id))).one()
+    summary["total_amount"] = str(money(Decimal(summary["total_amount"])-returned[0]))
+    summary["paid_amount"] = str(money(Decimal(summary["paid_amount"])-returned[1]))
     def serialize(row):
+        from app.services.return_service import ReturnService
         party = row.customer if sale else row.supplier
-        return {"id": row.id, "invoice_number": row.invoice_number, "sale_date" if sale else "purchase_date": getattr(row, "sale_date" if sale else "purchase_date").isoformat(),
+        return {"return_status":ReturnService.status("sales" if sale else "purchases",row),"id": row.id, "invoice_number": row.invoice_number, "sale_date" if sale else "purchase_date": getattr(row, "sale_date" if sale else "purchase_date").isoformat(),
             "customer_name" if sale else "supplier_name": getattr(party, label) if party else "Walk-in Customer",
             **{key: str(getattr(row, key)) for key in ("total_amount", "paid_amount", "balance_due")}, "payment_status": row.payment_status.value,
             **({"sale_status": row.sale_status.value} if sale else {"purchase_status": row.purchase_status.value})}

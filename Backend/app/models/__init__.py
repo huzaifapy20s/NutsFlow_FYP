@@ -81,3 +81,4 @@ __all__ = [
     "Expense",
 ]
 from app.models.price_change import PriceChange
+from app.models.return_document import ReturnDocument

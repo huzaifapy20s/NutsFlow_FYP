@@ -1,3 +1,4 @@
+import ReturnModal from "../../components/ReturnModal";
 import { PurchaseHistory, PurchaseCancelModal } from "../../components/PurchaseSafety";
 import { printPurchaseInvoice } from "../../utils/purchaseInvoice";
 import usePurchasePreview from "../../hooks/usePurchasePreview";
@@ -81,6 +82,7 @@ function PurchaseStatus({ due }) {
 
 export default function PurchasePage() {
   const dispatch = useDispatch();
+  const [returnId,setReturnId]=useState(null);
   const { draft, submitting, error } = useSelector((state) => state.purchases);
   const { list: suppliers } = useSelector((state) => state.suppliers);
   const { list: items } = useSelector((state) => state.items);
@@ -301,6 +303,7 @@ export default function PurchasePage() {
 
   return (
     <div className="space-y-6">
+      {returnId&&<ReturnModal kind="purchases" invoiceId={returnId} onClose={()=>setReturnId(null)} onSaved={()=>listing.reload()}/>}
       {cancelPurchaseId && <PurchaseCancelModal purchaseId={cancelPurchaseId} onClose={()=>setCancelPurchaseId(null)} onSaved={refreshPurchaseData}/>}
       <CompactPageHeader title="Purchases" subtitle="Supplier invoices and payments" />
 
@@ -371,7 +374,7 @@ export default function PurchasePage() {
                           {purchase.invoice_number || `INV-${purchase.id}`}
                         </button>
                         <div className="mt-1 flex items-center gap-2">
-                          <span className="text-[10px] text-slate-500">{purchase.purchase_status === "cancelled" ? "Cancelled" : "Completed"}</span><PurchaseStatus due={purchase.balance_due} />
+                          <span className="text-[10px] text-slate-500">{purchase.purchase_status === "cancelled" ? "Cancelled" : purchase.return_status && purchase.return_status!=="completed" ? purchase.return_status.replaceAll("_"," ") : "Completed"}</span><PurchaseStatus due={purchase.balance_due} />
                         </div>
                       </td>
                       <td className="px-5 py-4 align-middle">
@@ -438,7 +441,7 @@ export default function PurchasePage() {
                                 >
                                   <Eye size={16} />
                                   View
-                                </button>
+                                </button>{admin&&purchase.purchase_status==="completed"&&<button className="secondary-btn" onClick={()=>{setReturnId(purchase.id);setActiveActionPurchase(null);}}>Return Items</button>}
                                 <button type="button" className="secondary-btn" onClick={()=>handlePrint(purchase.id)}>Print Invoice</button>
                                 <button type="button" className="secondary-btn" onClick={()=>handleView(purchase.id,"History")}>View History</button>
                                 <button

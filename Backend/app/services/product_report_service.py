@@ -65,6 +65,7 @@ def invoices(model, filters):
                 entry=db.session.get(JournalEntry,a.journal_id) if a.journal_id else None
                 stamp=datetime.combine(entry.entry_date,time.min) if entry else datetime.fromisoformat(a.new_values["sale_date"])
                 emit(a.new_values,1,stamp)
+        rows.extend(return_invoices("sales"))
         return [r for r in rows if (not filters.get("date_from") or r.sale_date.date()>=parse_date_value(filters["date_from"],"date_from")) and (not filters.get("date_to") or r.sale_date.date()<=parse_date_value(filters["date_to"],"date_to"))]
     column = model.sale_date if model == Sale else model.purchase_date
     status = model.sale_status if model == Sale else model.purchase_status
@@ -96,6 +97,7 @@ def purchase_invoices(filters):
                 parent_name_snapshot=source.get("parent_product_name"), category_snapshot=source.get("category")))
         rows.append(SimpleNamespace(purchase_date=datetime.combine(event["date"], time.min),
             subtotal=sign * Decimal(values["subtotal"]), total_amount=sign * Decimal(values["total_amount"]), purchase_items=lines))
+    rows.extend(return_invoices("purchases"))
     start = parse_date_value(filters["date_from"], "date_from") if filters.get("date_from") else None
     end = parse_date_value(filters["date_to"], "date_to") if filters.get("date_to") else None
     return [row for row in rows if (not start or row.purchase_date.date() >= start) and (not end or row.purchase_date.date() <= end)]
@@ -153,6 +155,7 @@ class ProductReportService:
                 row = group(line.item, line)
                 row["purchased_quantity"] += line.quantity
                 row["purchase_amount"] += amount
+                row["cogs"] += getattr(line,"return_variance",Decimal("0"))
         result = []
         for row in groups.values():
             row["gross_profit"] = row["sales_amount"] - row["cogs"]
@@ -170,3 +173,28 @@ class ProductReportService:
             for line, amount in allocated_lines(sale, list(sale.sale_items)):
                 if matches(line, filters, historical=True): totals[key] += amount
         return [{"period": key, "total_sales": str(money(value))} for key, value in sorted(totals.items(), reverse=True)]
+
+
+def return_invoices(kind):
+    from types import SimpleNamespace
+    from datetime import datetime, time
+    from app.models import ReturnDocument, JournalEntry, db
+    rows=[]
+    for document in ReturnDocument.query.filter_by(kind=kind):
+        for direction,journal_id in ((-1,document.journal_id),(1,document.reversal_id)):
+            if not journal_id:continue
+            journal=db.session.get(JournalEntry,journal_id)
+            lines=[]
+            for source in document.lines:
+                q=Decimal(source["quantity"])
+                cost=Decimal(source["historical_cost"])/q if kind=="sales" and source["condition"]=="sellable" else Decimal("0")
+                lines.append(SimpleNamespace(item=db.session.get(Item,source["item_id"]),item_id=source["item_id"],base_unit=source["base_unit"],
+                    quantity=direction*q,line_total=direction*Decimal(source["amount"]),unit_cost_snapshot=cost,
+                    return_variance=-direction*(Decimal(source["carrying_value"])-Decimal(source["amount"])) if kind=="purchases" else Decimal("0"),
+                    parent_product_id_snapshot=source.get("parent_product_id"),category_id_snapshot=source.get("category_id"),
+                    variety_id_snapshot=source.get("variety_id"),grade_id_snapshot=source.get("grade_id"),
+                    parent_name_snapshot=source.get("parent_product_name"),category_snapshot=source.get("category")))
+            amount=direction*document.amount
+            rows.append(SimpleNamespace(**{"sale_date" if kind=="sales" else "purchase_date":datetime.combine(journal.entry_date,time.min),
+                "sale_items" if kind=="sales" else "purchase_items":lines},subtotal=amount,total_amount=amount))
+    return rows

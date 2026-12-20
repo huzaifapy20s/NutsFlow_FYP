@@ -184,6 +184,8 @@ class PurchaseService:
     def _reverse(purchase, user_id):
         if purchase.purchase_status == "cancelled":
             raise ValueError("This purchase has already been cancelled.")
+        from app.services.return_service import ReturnService
+        ReturnService.guard("purchases",purchase.id)
         if purchase.supplier_payments:
             raise ValueError("Resolve linked supplier payments before editing or cancelling this purchase.")
         InventoryService.reverse_purchase_stock(purchase, user_id)
@@ -209,6 +211,8 @@ class PurchaseService:
             PurchaseService.audit(purchase, "edited", user_id, old=old, reason=payload["reason"], markers=markers)
             db.session.commit()
             return PurchaseService.serialize_purchase(purchase)
+        from app.services.return_service import ReturnService
+        ReturnService.guard("purchases",purchase.id)
         if purchase.supplier_payments:
             raise ValueError("Resolve linked supplier payments before editing or cancelling this purchase.")
         if parse_decimal(payload.get("paid_amount", purchase.paid_amount), "paid_amount") < purchase.paid_amount and payload.get("payment_correction_confirmed") is not True:
@@ -268,6 +272,8 @@ class PurchaseService:
         if not purchase:
             raise LookupError("Purchase not found.")
         PurchaseService.check_change(purchase, payload)
+        from app.services.return_service import ReturnService
+        ReturnService.guard("purchases",purchase.id)
         if purchase.supplier_payments:
             raise ValueError("Resolve linked supplier payments before editing or cancelling this purchase.")
         if purchase.paid_amount and payload.get("payment_correction_confirmed") is not True:
@@ -390,7 +396,9 @@ class PurchaseService:
 
     @staticmethod
     def serialize_purchase(purchase: Purchase) -> dict:
+        from app.services.return_service import ReturnService
         return {
+            "return_status":ReturnService.status("purchases",purchase),
             "id": purchase.id,
             "revision": db.session.query(db.func.max(PurchaseAudit.id)).filter_by(purchase_id=purchase.id).scalar() or 0,
             "cancelled_at": purchase.cancelled_at.isoformat() if purchase.cancelled_at else None,

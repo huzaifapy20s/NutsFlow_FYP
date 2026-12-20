@@ -95,7 +95,8 @@ class ReportService:
 
     @staticmethod
     def get_best_selling_products(limit: int = 10, filters=None) -> list[dict]:
-        if filters and any(filters.get(key) for key in ("group_by", "category_id", "parent_product_id", "variety_id", "grade_id", "item_id", "date_from", "date_to")):
+        from app.models import ReturnDocument
+        if ReturnDocument.query.first() or filters and any(filters.get(key) for key in ("group_by", "category_id", "parent_product_id", "variety_id", "grade_id", "item_id", "date_from", "date_to")):
             rows = [row for row in ProductReportService.report(filters) if Decimal(row["sales_quantity"]) > 0]
             rows.sort(key=lambda row: Decimal(row["sales_amount"]), reverse=True)
             return [{**row, "item_name": row["name"], "item_id": row["id"], "total_quantity_sold": row["sales_quantity"], "total_sales_amount": row["sales_amount"]} for row in rows[:limit]]
@@ -135,7 +136,7 @@ class ReportService:
     def get_profit_loss_report(date_from=None, date_to=None) -> dict:
         def journal_sum(code, revenue=False):
             amount = JournalEntryLine.credit_amount-JournalEntryLine.debit_amount if revenue else JournalEntryLine.debit_amount-JournalEntryLine.credit_amount
-            return db.session.query(func.coalesce(func.sum(amount),0)).join(JournalEntry,JournalEntry.id==JournalEntryLine.journal_entry_id).join(ChartOfAccount,ChartOfAccount.id==JournalEntryLine.account_id).filter(JournalEntry.reference_type==ReferenceType.SALE,ChartOfAccount.account_code==code)
+            return db.session.query(func.coalesce(func.sum(amount),0)).join(JournalEntry,JournalEntry.id==JournalEntryLine.journal_entry_id).join(ChartOfAccount,ChartOfAccount.id==JournalEntryLine.account_id).filter(JournalEntry.reference_type.in_((ReferenceType.SALE,ReferenceType.PURCHASE)) if code=="5000" else JournalEntry.reference_type==ReferenceType.SALE,ChartOfAccount.account_code==code)
         sales = journal_sum("4000",True)
         cogs = journal_sum("5000")
         legacy_sales = db.session.query(func.coalesce(func.sum(Sale.total_amount),0)).filter(Sale.sale_status=="completed",~Sale.journal_entries.any())

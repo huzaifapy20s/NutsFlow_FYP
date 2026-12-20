@@ -686,6 +686,8 @@ def get_customer_ledger(customer_id: int):
             if delta:
                 stamp=datetime.fromisoformat(audit.new_values["sale_date"]) if audit.action=="created" else audit.created_at
                 bill_effects.append((audit.sale_id,stamp,delta,f"Bill {audit.new_values['invoice_number']}: {audit.action}"))
+        from app.services.return_service import party_return_effects
+        bill_effects.extend(party_return_effects("sales", customer_id))
         payments = CustomerPayment.query.filter_by(customer_id=customer_id).order_by(
             CustomerPayment.payment_date.asc(), CustomerPayment.id.asc()
         ).all()
@@ -887,6 +889,8 @@ def get_supplier_ledger(supplier_id: int):
                     if amount:
                         purchase_effects.append((event["purchase_id"], stamp, amount,
                             f"{name} {values['invoice_number']}: {event['action']}", kind))
+        from app.services.return_service import party_return_effects
+        purchase_effects.extend((*effect,"purchase_return") for effect in party_return_effects("purchases", supplier_id))
         payments = SupplierPayment.query.filter_by(supplier_id=supplier_id).order_by(
             SupplierPayment.payment_date.asc(), SupplierPayment.id.asc()
         ).all()

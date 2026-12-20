@@ -172,7 +172,9 @@ class SaleService:
 
     @staticmethod
     def serialize_sale(sale: Sale) -> dict:
+        from app.services.return_service import ReturnService
         return {
+            "return_status":ReturnService.status("sales",sale),
             "id": sale.id,
             "revision": db.session.query(db.func.max(SaleAudit.id)).filter_by(sale_id=sale.id).scalar() or 0,
             "cancelled_at": sale.cancelled_at.isoformat() if sale.cancelled_at else None,
@@ -288,6 +290,8 @@ class SaleService:
         sale=Sale.query.filter_by(id=sale_id).with_for_update().populate_existing().first()
         if not sale: raise LookupError("Bill not found.")
         SaleService.check_change(sale,payload)
+        from app.services.return_service import ReturnService
+        ReturnService.guard("sales",sale.id)
         if payload.get("stock_recovery_confirmed") is not True: raise ValueError("Confirm the bill was incorrect or goods have been recovered. Otherwise use a supported stock reconciliation workflow.")
         if sale.paid_amount and payload.get("payment_correction_confirmed") is not True: raise ValueError("Payment/refund settlement must be resolved before cancelling this bill.")
         lock_items([line.item_id for line in sale.sale_items]);SaleService.safe_stock(sale)
@@ -320,6 +324,8 @@ class SaleService:
         if not financial:
             if "notes" in payload: sale.notes=payload["notes"]
             SaleService.audit(sale,"edited",user_id,old,payload["reason"]);db.session.commit();return SaleService.serialize_sale(sale)
+        from app.services.return_service import ReturnService
+        ReturnService.guard("sales",sale.id)
         if parse_decimal(payload.get("paid_amount",sale.paid_amount),"paid_amount")<sale.paid_amount and payload.get("payment_correction_confirmed") is not True:
             raise ValueError("Confirm the original payment was incorrect or the refund has already been settled.")
         lock_items([line.item_id for line in sale.sale_items]+[row["item_id"] for row in payload.get("sale_items",[])])

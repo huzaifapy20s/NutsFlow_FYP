@@ -12,9 +12,11 @@ from app.api.purchase_routes import purchase_bp
 from app.api.report_routes import report_bp
 from app.api.sale_routes import sale_bp
 from app.api.supplier_routes import supplier_bp
+from app.api.return_routes import return_bp
 
 
 def register_blueprints(app: Flask) -> None:
+    app.register_blueprint(return_bp, url_prefix="/api/returns")
     app.register_blueprint(auth_bp, url_prefix="/api/auth")
     app.register_blueprint(catalog_bp, url_prefix="/api/catalog")
     app.register_blueprint(item_bp, url_prefix="/api/items")
