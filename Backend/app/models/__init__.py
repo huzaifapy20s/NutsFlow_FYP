@@ -32,7 +32,7 @@ from app.models.stock_movement import StockMovement
 from app.models.purchase import Purchase
 from app.models.purchase_item import PurchaseItem
 from app.models.supplier_payment import SupplierPayment
-from app.models.sale import Sale
+from app.models.sale import Sale, SaleAudit
 from app.models.sale_item import SaleItem
 from app.models.customer_payment import CustomerPayment
 from app.models.chart_of_account import ChartOfAccount

@@ -1,3 +1,5 @@
+import { useSelector } from "react-redux";
+import BillSafetyModal from "../../components/BillSafetyModal";
 import useServerList from "../../hooks/useServerList";
 import SearchToolbar from "../../components/common/SearchToolbar";
 import Pagination from "../../components/common/Pagination";
@@ -69,7 +71,8 @@ const BillMetric = CompactStatsCard;
 export default function BillDetailsPage() {
 
   const navigate = useNavigate();
-  const [deleteLoading, setDeleteLoading] = useState(null);
+  const [safety,setSafety] = useState(null);
+  const admin = useSelector(state=>state.auth.user?.role) === "admin";
   const [searchTerm, setSearchTerm] = useState("");
   const [activeActionBill, setActiveActionBill] = useState(null);
 
@@ -93,37 +96,11 @@ export default function BillDetailsPage() {
     navigate(`/bills/${billId}/edit`);
   };
 
-  const handleDeleteBill = async (billId) => {
-    if (!window.confirm("Are you sure you want to delete this bill?")) return;
-
-    setDeleteLoading(billId);
-    try {
-      const response = await fetch(
-        `${import.meta.env.VITE_API_BASE_URL || "http://localhost:5000"}/api/sales/${billId}`,
-        {
-          method: "DELETE",
-          headers: {
-            Authorization: `Bearer ${JSON.parse(localStorage.getItem("dfms_auth") || "{}")?.accessToken || ""}`,
-          },
-        },
-      );
-
-      if (!response.ok) {
-        throw new Error("Failed to delete bill");
-      }
-
-      listing.reload();
-      setActiveActionBill(null);
-    } catch (error) {
-      console.error("Failed to delete bill:", error);
-      alert("Failed to delete bill");
-    } finally {
-      setDeleteLoading(null);
-    }
-  };
+  const handleCancelBill = id => {setSafety({id,cancel:true});setActiveActionBill(null);};
 
   return (
     <div className="space-y-6">
+      {safety&&<BillSafetyModal selection={safety} onClose={()=>setSafety(null)} onSaved={listing.reload}/>}
       <CompactPageHeader title="Bills" subtitle="Sales invoices and collections" />
 
       <div className="stats-grid">
@@ -157,7 +134,7 @@ export default function BillDetailsPage() {
 
         <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
           <SearchToolbar value={searchTerm} onChange={value => { setSearchTerm(value); setActiveActionBill(null); }} placeholder="Search invoice, customer or amount..." count={listing.pagination?.total_records} sort={sort} onSort={setSort} sortOptions={[["id:desc","Latest first"],["id:asc","Oldest first"],["date:desc","Latest date"],["total_amount:desc","Highest value"]]}><button type="button" className="primary-btn" onClick={() => navigate("/sales/pos")}>New Sale</button></SearchToolbar>
-          <div className="filter-bar"><label>From<input type="date" aria-label="Bills from" value={filters.date_from || ""} onChange={event => setFilters(current => ({ ...current, date_from: event.target.value }))} /></label><label>To<input type="date" aria-label="Bills to" value={filters.date_to || ""} onChange={event => setFilters(current => ({ ...current, date_to: event.target.value }))} /></label><select aria-label="Bill payment status" value={filters.payment_status || ""} onChange={event => setFilters(current => ({ ...current, payment_status: event.target.value }))}><option value="">All payment statuses</option><option value="due">With balance due</option><option value="paid">Fully paid</option></select>{Object.values(filters).some(Boolean) && <button type="button" className="clear-filters" onClick={() => setFilters({})}>Clear filters</button>}</div>
+          <div className="filter-bar"><label>From<input type="date" aria-label="Bills from" value={filters.date_from || ""} onChange={event => setFilters(current => ({ ...current, date_from: event.target.value }))} /></label><label>To<input type="date" aria-label="Bills to" value={filters.date_to || ""} onChange={event => setFilters(current => ({ ...current, date_to: event.target.value }))} /></label><select aria-label="Bill transaction status" value={filters.transaction_status || ""} onChange={e=>setFilters(current=>({...current,transaction_status:e.target.value}))}><option value="">All bill statuses</option><option value="completed">Completed</option><option value="voided">Cancelled</option></select><select aria-label="Bill payment status" value={filters.payment_status || ""} onChange={event => setFilters(current => ({ ...current, payment_status: event.target.value }))}><option value="">All payment statuses</option><option value="due">With balance due</option><option value="paid">Fully paid</option></select>{Object.values(filters).some(Boolean) && <button type="button" className="clear-filters" onClick={() => setFilters({})}>Clear filters</button>}</div>
         <ListFeedback list={listing} />
         {listing.error || (listing.loading && !filteredBills.length) ? null : filteredBills.length > 0 ? (
             <div className="">
@@ -238,7 +215,7 @@ export default function BillDetailsPage() {
                           </span>
                         </td>
                         <td className="px-5 py-4 align-middle">
-                          <StatusBadge status={bill.payment_status} />
+                          <span className={`status-badge ${bill.sale_status === "voided" ? "status-due" : "status-good"}`}>{bill.sale_status === "voided" ? "Cancelled" : "Completed"}</span><StatusBadge status={bill.payment_status} />
                         </td>
                         <td className="px-5 py-4 text-right align-middle">
                           <ActionMenu open={activeActionBill === bill.id} onClose={() => setActiveActionBill(null)}>
@@ -250,9 +227,8 @@ export default function BillDetailsPage() {
                                   activeActionBill === bill.id ? null : bill.id,
                                 )
                               }
-                              disabled={deleteLoading === bill.id}
                             >
-                              {deleteLoading === bill.id ? "Deleting" : "Actions"}
+                              Actions
                               <ChevronDown size={15} />
                             </button>
 
@@ -278,12 +254,12 @@ export default function BillDetailsPage() {
                                     onClick={() => handleViewBill(bill.id)}
                                   >
                                     <Eye size={16} />
-                                    View
-                                  </button>
+                                    View Bill
+                                  </button>{admin&&<button type="button" className="secondary-btn" onClick={()=>{setSafety({id:bill.id});setActiveActionBill(null);}}>View History</button>}<button type="button" className="secondary-btn" onClick={()=>navigate(`/bills/${bill.id}?print=1`)}>Print Bill</button>
                                   <button
                                     type="button"
                                     className="flex items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium text-slate-700 transition hover:bg-slate-100"
-                                    onClick={() => handleUpdateBill(bill.id)}
+                                    style={{display:admin && bill.sale_status==="completed" ? undefined : "none"}} disabled={!admin || bill.sale_status!=="completed"} onClick={() => handleUpdateBill(bill.id)}
                                   >
                                     <Edit size={16} />
                                     Update
@@ -291,10 +267,10 @@ export default function BillDetailsPage() {
                                   <button
                                     type="button"
                                     className="flex items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium text-red-600 transition hover:bg-red-50"
-                                    onClick={() => handleDeleteBill(bill.id)}
+                                    style={{display:admin && bill.sale_status==="completed" ? undefined : "none"}} disabled={!admin || bill.sale_status!=="completed"} onClick={() => handleCancelBill(bill.id)}
                                   >
                                     <Trash2 size={16} />
-                                    Delete
+                                    Cancel Bill
                                   </button>
                                 </div>
                               </div>

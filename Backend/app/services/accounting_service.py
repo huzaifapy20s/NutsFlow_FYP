@@ -121,7 +121,7 @@ class AccountingService:
         )
 
     @staticmethod
-    def create_sale_entry(sale, created_by_id: int, sale_items: list | None = None) -> None:
+    def create_sale_entry(sale, created_by_id: int, sale_items: list | None = None) -> JournalEntry:
         ar_account = AccountingService.get_chart_account_by_code(SYSTEM_ACCOUNT_CODES["accounts_receivable"])
         sales_revenue_account = AccountingService.get_chart_account_by_code(SYSTEM_ACCOUNT_CODES["sales_revenue"])
         cogs_account = AccountingService.get_chart_account_by_code(SYSTEM_ACCOUNT_CODES["cogs"])
@@ -187,7 +187,7 @@ class AccountingService:
         if not lines:
             return
 
-        AccountingService.create_journal_entry(
+        return AccountingService.create_journal_entry(
             entry_date=sale.sale_date.date(),
             reference_type=ReferenceType.SALE,
             reference_id=sale.id,
@@ -198,15 +198,15 @@ class AccountingService:
         )
 
     @staticmethod
-    def reverse_sale_entry(sale, created_by_id: int) -> None:
-        # Delete all journal entries related to this sale
-        journal_entries = JournalEntry.query.filter_by(
-            reference_type=ReferenceType.SALE,
-            reference_id=sale.id
-        ).all()
-
-        for entry in journal_entries:
-            db.session.delete(entry)
+    def reverse_sale_entry(sale, created_by_id: int):
+        from datetime import date
+        from app.services.sale_service import SaleService
+        entry = SaleService.effective_entry(sale)
+        return AccountingService.create_journal_entry(entry_date=date.today(), reference_type=ReferenceType.SALE,
+            reference_id=sale.id, sale_id=sale.id, created_by_id=created_by_id,
+            description=f"Bill {sale.invoice_number}: reversal of journal #{entry.id}",
+            lines=[dict(account_id=line.account_id, debit_amount=line.credit_amount, credit_amount=line.debit_amount,
+                        line_description=f"Reversal of journal #{entry.id}") for line in entry.lines])
 
     @staticmethod
     def reverse_purchase_entry(purchase, user_id=None) -> None:

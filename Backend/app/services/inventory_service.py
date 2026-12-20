@@ -100,7 +100,7 @@ class InventoryService:
                 reference_id=sale.id,
                 quantity=sale_item.quantity,
                 unit_cost=sale_item.unit_cost_snapshot,
-                note=f"Sale stock reversal for deleted sale #{sale.id}",
+                note=f"Bill correction/cancellation stock recovery for sale #{sale.id}",
                 created_by_id=user_id,
             )
             db.session.add(movement)

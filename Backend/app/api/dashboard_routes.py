@@ -34,7 +34,9 @@ def get_low_stock_items():
 @jwt_required()
 def get_commerce_trend():
     periods = {}
-    for model, column, status, label in ((Sale, Sale.sale_date, Sale.sale_status, "sales"), (Purchase, Purchase.purchase_date, Purchase.purchase_status, "purchases")):
+    for row in ReportService.get_sales_period_summary("daily"):
+        periods[row["period"]]={"period":row["period"],"sales":row["total_sales"],"purchases":"0"}
+    for model, column, status, label in ((Purchase, Purchase.purchase_date, Purchase.purchase_status, "purchases"),):
         day = func.date(column)
         rows = db.session.query(day, func.sum(model.total_amount)).filter(status == "completed").group_by(day).order_by(day.desc()).limit(12).all()
         for period, amount in rows:

@@ -36,6 +36,7 @@ class PaymentService:
             sale = Sale.query.get(parse_int(payload["sale_id"], "sale_id"))
             if not sale:
                 raise LookupError("Sale not found.")
+            if sale.sale_status != "completed": raise ValueError("Cannot receive a payment against a cancelled bill.")
             if sale.customer_id != customer.id:
                 raise ValueError("Selected sale does not belong to the given customer.")
             if amount > sale.balance_due:

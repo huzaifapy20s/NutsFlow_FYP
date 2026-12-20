@@ -21,7 +21,6 @@ import BestSellingPage from "../pages/reports/BestSellingPage";
 import IncomeStatementPage from "../pages/reports/IncomeStatementPage";
 import BillDetailsPage from "../pages/bills/BillDetailsPage";
 import BillDetailView from "../pages/bills/BillDetailView";
-import BillEditPage from "../pages/bills/BillEditPage";
 
 export const router = createBrowserRouter([
   {
@@ -54,7 +53,7 @@ export const router = createBrowserRouter([
       { path: "reports/income-statement", element: <IncomeStatementPage /> },
       { path: "bills", element: <BillDetailsPage /> },
       { path: "bills/:billId", element: <BillDetailView /> },
-      { path: "bills/:billId/edit", element: <BillEditPage /> },
+      { path: "bills/:billId/edit", element: <PosPage /> },
     ],
   },
   {

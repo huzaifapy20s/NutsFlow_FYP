@@ -83,7 +83,7 @@ class VariantTests(test_uom.CommerceTests):
         self.assertEqual(D(report["cogs"]), D("225"))
         self.assertEqual(D(report["gross_profit"]), D("75"))
         self.assert_balanced()
-        SaleService.delete_sale(sale["id"], self.user_id)
+        SaleService.delete_sale(sale["id"], self.user_id, test_uom.bill_change_context(sale["id"]))
         self.assertEqual(first.stock_quantity, D("80000"))
 
     def test_three_variant_purchase_acceptance_and_mixed_pos(self):
@@ -121,12 +121,12 @@ class VariantTests(test_uom.CommerceTests):
         self.assertEqual(old["grade_name"], "Standard")
         CatalogService.correct_sku(item.id, {"sku": "ALM-AME-STANDARD", "reason": "Correct identifier"}, self.user_id)
         self.assertEqual(SaleService.serialize_sale(db.session.get(Sale, sale["id"]))["sale_items"][0]["sku"], "ALM-AME-STD")
-        SaleService.update_sale(sale["id"], {"sale_items": [{"item_id": item.id, "quantity": "250", "selected_unit": "g", "unit_price": "2500"}]}, self.user_id)
+        SaleService.update_sale(sale["id"], {**test_uom.bill_change_context(sale["id"]), "sale_items": [{"item_id": item.id, "quantity": "250", "selected_unit": "g", "unit_price": "2500"}]}, self.user_id)
         edited = SaleService.serialize_sale(db.session.get(Sale, sale["id"]))["sale_items"][0]
         self.assertEqual(edited["sku"], "ALM-AME-STD")
         self.assertEqual(edited["item_name"], original["item_name"])
         self.assertEqual(PurchaseService.serialize_purchase(db.session.get(Purchase, purchase["id"]))["purchase_items"][0]["sku"], "ALM-AME-STD")
-        SaleService.delete_sale(sale["id"], self.user_id)
+        SaleService.delete_sale(sale["id"], self.user_id, test_uom.bill_change_context(sale["id"]))
         edited_purchase = PurchaseService.update_purchase(purchase["id"], {"purchase_items": [{"item_id": item.id, "quantity": "50", "selected_unit": "kg", "unit_cost": "1900"}]}, self.user_id)
         historical = edited_purchase["purchase_items"][0]
         self.assertEqual(historical["sku"], "ALM-AME-STD")

@@ -15,21 +15,10 @@ class ReportService:
     def get_dashboard_summary() -> dict:
         today = date.today()
 
-        today_sales = db.session.query(func.coalesce(func.sum(Sale.total_amount), 0)).filter(
-            func.date(Sale.sale_date) == today,
-            Sale.sale_status == "completed",
-        ).scalar()
-
-        month_sales = db.session.query(func.coalesce(func.sum(Sale.total_amount), 0)).filter(
-            extract("year", Sale.sale_date) == today.year,
-            extract("month", Sale.sale_date) == today.month,
-            Sale.sale_status == "completed",
-        ).scalar()
-
-        year_sales = db.session.query(func.coalesce(func.sum(Sale.total_amount), 0)).filter(
-            extract("year", Sale.sale_date) == today.year,
-            Sale.sale_status == "completed",
-        ).scalar()
+        daily = ProductReportService.period_sales("daily", {})
+        today_sales = sum((Decimal(r["total_sales"]) for r in daily if r["period"]==today.isoformat()),Decimal("0"))
+        month_sales = sum((Decimal(r["total_sales"]) for r in daily if r["period"].startswith(today.strftime("%Y-%m"))),Decimal("0"))
+        year_sales = sum((Decimal(r["total_sales"]) for r in daily if r["period"].startswith(str(today.year))),Decimal("0"))
 
         total_receivables = db.session.query(func.coalesce(func.sum(Sale.balance_due), 0)).filter(
             Sale.sale_status == "completed"
@@ -140,85 +129,31 @@ class ReportService:
 
     @staticmethod
     def get_sales_period_summary(period: str, filters=None) -> list[dict]:
-        if filters and any(filters.get(name) for name in ("category_id", "parent_product_id", "variety_id", "grade_id", "item_id", "date_from", "date_to")):
-            return ProductReportService.period_sales(period, filters)
-        if period == "daily":
-            rows = (
-                db.session.query(
-                    func.date(Sale.sale_date).label("period"),
-                    func.sum(Sale.total_amount).label("total_sales"),
-                )
-                .filter(Sale.sale_status == "completed")
-                .group_by(func.date(Sale.sale_date))
-                .order_by(func.date(Sale.sale_date).desc())
-                .all()
-            )
-        elif period == "monthly":
-            rows = (
-                db.session.query(
-                    extract("year", Sale.sale_date).label("year"),
-                    extract("month", Sale.sale_date).label("month"),
-                    func.sum(Sale.total_amount).label("total_sales"),
-                )
-                .filter(Sale.sale_status == "completed")
-                .group_by(extract("year", Sale.sale_date), extract("month", Sale.sale_date))
-                .order_by(extract("year", Sale.sale_date).desc(), extract("month", Sale.sale_date).desc())
-                .all()
-            )
-            return [
-                {
-                    "period": f"{int(row.year):04d}-{int(row.month):02d}",
-                    "total_sales": str(row.total_sales),
-                }
-                for row in rows
-            ]
-        elif period == "yearly":
-            rows = (
-                db.session.query(
-                    extract("year", Sale.sale_date).label("year"),
-                    func.sum(Sale.total_amount).label("total_sales"),
-                )
-                .filter(Sale.sale_status == "completed")
-                .group_by(extract("year", Sale.sale_date))
-                .order_by(extract("year", Sale.sale_date).desc())
-                .all()
-            )
-            return [
-                {
-                    "period": f"{int(row.year):04d}",
-                    "total_sales": str(row.total_sales),
-                }
-                for row in rows
-            ]
-        else:
-            raise ValueError("period must be one of: daily, monthly, yearly.")
-
-        return [
-            {
-                "period": str(row.period),
-                "total_sales": str(row.total_sales),
-            }
-            for row in rows
-        ]
+        return ProductReportService.period_sales(period, filters or {})
 
     @staticmethod
     def get_profit_loss_report(date_from=None, date_to=None) -> dict:
-        sales = db.session.query(func.coalesce(func.sum(Sale.total_amount), 0)).filter(Sale.sale_status == "completed")
-        cogs = db.session.query(
-            cast(func.coalesce(func.sum(func.round(SaleItem.quantity * SaleItem.unit_cost_snapshot, 2)), 0), MONEY_PRECISION)
-        ).join(Sale, Sale.id == SaleItem.sale_id).filter(Sale.sale_status == "completed")
+        def journal_sum(code, revenue=False):
+            amount = JournalEntryLine.credit_amount-JournalEntryLine.debit_amount if revenue else JournalEntryLine.debit_amount-JournalEntryLine.credit_amount
+            return db.session.query(func.coalesce(func.sum(amount),0)).join(JournalEntry,JournalEntry.id==JournalEntryLine.journal_entry_id).join(ChartOfAccount,ChartOfAccount.id==JournalEntryLine.account_id).filter(JournalEntry.reference_type==ReferenceType.SALE,ChartOfAccount.account_code==code)
+        sales = journal_sum("4000",True)
+        cogs = journal_sum("5000")
+        legacy_sales = db.session.query(func.coalesce(func.sum(Sale.total_amount),0)).filter(Sale.sale_status=="completed",~Sale.journal_entries.any())
+        legacy_cogs = db.session.query(cast(func.coalesce(func.sum(func.round(SaleItem.quantity*SaleItem.unit_cost_snapshot,2)),0),MONEY_PRECISION)).join(Sale,Sale.id==SaleItem.sale_id).filter(Sale.sale_status=="completed",~Sale.journal_entries.any())
         # Journal dates preserve expense corrections across accounting periods.
         expenses = db.session.query(func.coalesce(func.sum(JournalEntryLine.debit_amount - JournalEntryLine.credit_amount), 0)).join(JournalEntry, JournalEntry.id == JournalEntryLine.journal_entry_id).join(ChartOfAccount, ChartOfAccount.id == JournalEntryLine.account_id).filter(JournalEntry.reference_type == ReferenceType.EXPENSE, ChartOfAccount.account_type == "expense")
         legacy_expenses = db.session.query(func.coalesce(func.sum(Expense.amount), 0)).filter(~Expense.journal_entries.any(), Expense.status == "posted")
         for boundary, lower in ((date_from, True), (date_to, False)):
             if boundary is not None:
                 sale_day = func.date(Sale.sale_date)
-                sales = sales.filter(sale_day >= boundary if lower else sale_day <= boundary)
-                cogs = cogs.filter(sale_day >= boundary if lower else sale_day <= boundary)
+                sales = sales.filter(JournalEntry.entry_date >= boundary if lower else JournalEntry.entry_date <= boundary)
+                legacy_sales = legacy_sales.filter(sale_day >= boundary if lower else sale_day <= boundary)
+                cogs = cogs.filter(JournalEntry.entry_date >= boundary if lower else JournalEntry.entry_date <= boundary)
+                legacy_cogs = legacy_cogs.filter(sale_day >= boundary if lower else sale_day <= boundary)
                 expenses = expenses.filter(JournalEntry.entry_date >= boundary if lower else JournalEntry.entry_date <= boundary)
                 legacy_expenses = legacy_expenses.filter(Expense.expense_date >= boundary if lower else Expense.expense_date <= boundary)
-        total_revenue = sales.scalar()
-        total_cogs = cogs.scalar()
+        total_revenue = sales.scalar()+legacy_sales.scalar()
+        total_cogs = cogs.scalar()+legacy_cogs.scalar()
         total_expenses = expenses.scalar() + legacy_expenses.scalar()
 
         gross_profit = total_revenue - total_cogs

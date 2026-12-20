@@ -31,6 +31,39 @@ def allocated_lines(invoice, lines):
 
 
 def invoices(model, filters):
+    if model == Sale:
+        from types import SimpleNamespace
+        from datetime import datetime, time
+        from app.models import SaleAudit, JournalEntry, db
+        audits=SaleAudit.query.order_by(SaleAudit.id).all()
+        ids={a.sale_id for a in audits if a.action in ("created","corrected","cancelled")}
+        rows=Sale.query.filter(Sale.sale_status=="completed",~Sale.id.in_(ids)).all()
+        seen=set()
+        def emit(snapshot, sign, stamp):
+            if not snapshot:return
+            lines=[]
+            for source in snapshot["sale_items"]:
+                item=db.session.get(Item,source["item_id"])
+                lines.append(SimpleNamespace(item=item,item_id=item.id,base_unit=source["base_unit"],
+                    quantity=sign*Decimal(source["base_quantity"]),unit_cost_snapshot=Decimal(source["unit_cost_snapshot"]),
+                    line_total=sign*Decimal(source["line_total"]),
+                    parent_product_id_snapshot=source.get("parent_product_id"),category_id_snapshot=source.get("category_id"),
+                    variety_id_snapshot=source.get("variety_id"),grade_id_snapshot=source.get("grade_id"),
+                    parent_name_snapshot=source.get("parent_product_name"),category_snapshot=source.get("category")))
+            rows.append(SimpleNamespace(sale_date=stamp,total_amount=sign*Decimal(snapshot["total_amount"]),
+                subtotal=sign*Decimal(snapshot["subtotal"]),sale_items=lines))
+        for a in audits:
+            if a.action not in ("created","corrected","cancelled"):continue
+            if a.sale_id not in seen and a.action!="created":emit(a.old_values,1,datetime.fromisoformat(a.old_values["sale_date"]))
+            seen.add(a.sale_id)
+            if a.action in ("corrected","cancelled"):
+                entry=db.session.get(JournalEntry,a.reversal_id)
+                emit(a.old_values,-1,datetime.combine(entry.entry_date,time.min))
+            if a.action in ("created","corrected"):
+                entry=db.session.get(JournalEntry,a.journal_id) if a.journal_id else None
+                stamp=datetime.combine(entry.entry_date,time.min) if entry else datetime.fromisoformat(a.new_values["sale_date"])
+                emit(a.new_values,1,stamp)
+        return [r for r in rows if (not filters.get("date_from") or r.sale_date.date()>=parse_date_value(filters["date_from"],"date_from")) and (not filters.get("date_to") or r.sale_date.date()<=parse_date_value(filters["date_to"],"date_to"))]
     column = model.sale_date if model == Sale else model.purchase_date
     status = model.sale_status if model == Sale else model.purchase_status
     query = model.query.filter(status == "completed")

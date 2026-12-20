@@ -95,7 +95,11 @@ def invoice_listing(model):
         query = query.filter(model.payment_status == status)
     party_id = request.args.get("customer_id" if sale else "supplier_id")
     if party_id: query = query.filter((model.customer_id if sale else model.supplier_id) == parse_int(party_id, "party_id"))
-    summary_query = query if sale else query.filter(Purchase.purchase_status == "completed")
+    transaction_status = request.args.get("transaction_status")
+    if sale and transaction_status:
+        if transaction_status not in ("completed","voided"): raise ValueError("Invalid bill status.")
+        query = query.filter(Sale.sale_status == transaction_status)
+    summary_query = query.filter(Sale.sale_status == "completed") if sale else query.filter(Purchase.purchase_status == "completed")
     summary = {"records": query.count(), "total_amount": total(summary_query, model.total_amount), "paid_amount": total(summary_query, model.paid_amount), "balance_due": total(summary_query, model.balance_due), "with_due": summary_query.filter(model.balance_due > 0).count(), "paid_records": summary_query.filter(model.balance_due <= 0).count()}
     def serialize(row):
         party = row.customer if sale else row.supplier

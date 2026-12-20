@@ -1,4 +1,8 @@
 from decimal import Decimal
+from datetime import date, datetime, timezone
+import hashlib
+import json
+from app.models import SaleAudit, JournalEntry, StockMovement, MovementType, ReferenceType
 
 from app.models import Customer, FinancialAccount, Item, PaymentStatus, Sale, SaleItem, SaleStatus, db
 from app.models.enums import PaymentMethod as PaymentMethodEnum, FinancialAccountType
@@ -14,6 +18,27 @@ from app.utils.validators import parse_decimal, parse_int, require_fields
 
 
 class SaleService:
+    @staticmethod
+    def resolve_receipt_account(payment_method, receipt_account_id=None):
+        account_type = {"cash": FinancialAccountType.CASH, "bank_transfer": FinancialAccountType.BANK}.get(payment_method)
+        if receipt_account_id:
+            receipt_account = FinancialAccount.query.filter_by(id=parse_int(receipt_account_id, "receipt_account_id")).with_for_update().first()
+        elif account_type:
+            code = "1000" if account_type == FinancialAccountType.CASH else "1010"
+            receipt_account = (FinancialAccount.query.join(ChartOfAccount, FinancialAccount.chart_account_id == ChartOfAccount.id)
+                .filter(FinancialAccount.is_active.is_(True), FinancialAccount.account_type == account_type, ChartOfAccount.is_active.is_(True))
+                .order_by(case((ChartOfAccount.account_code == code, 0), else_=1), FinancialAccount.id.asc())
+                .with_for_update(of=FinancialAccount).first())
+        else:
+            raise ValueError("receipt_account_id is required when paid_amount is greater than zero.")
+        if not receipt_account or not receipt_account.is_active:
+            label = "Cash" if account_type == FinancialAccountType.CASH else "Bank" if account_type == FinancialAccountType.BANK else "Receipt"
+            raise LookupError(f"No active {label} account is configured. Add an account in Accounts first.")
+        if account_type and receipt_account.account_type != account_type:
+            raise ValueError("Receipt account must match the selected Cash or Bank payment method.")
+
+        return receipt_account
+
     @staticmethod
     def _generate_invoice_number() -> str:
         return InvoiceNumberService.generate(Sale, "SINV")
@@ -51,6 +76,20 @@ class SaleService:
     @atomic_commerce
     def create_sale(payload: dict, user_id: int) -> dict:
         require_fields(payload, ["sale_items"])
+        key = payload.get("request_key") or None
+        fingerprint = hashlib.sha256(json.dumps(
+            {name: value for name, value in payload.items() if name != "request_key"},
+            sort_keys=True, default=str, separators=(",", ":")
+        ).encode()).hexdigest() if key else None
+        if key:
+            if not isinstance(key, str) or len(key)>80: raise ValueError("Invalid request key.")
+            existing = Sale.query.filter_by(request_key=key).first()
+            if existing:
+                if existing.created_by_id != user_id: raise ValueError("Request key already used.")
+                creation = SaleAudit.query.filter_by(sale_id=existing.id,action="created").first()
+                if not creation or creation.new_values.get("request_fingerprint") != fingerprint:
+                    raise ValueError("This request already saved a different bill. Reload before creating another bill.")
+                return SaleService.serialize_sale(existing)
 
         customer = None
         if payload.get("customer_id"):
@@ -69,22 +108,7 @@ class SaleService:
 
         receipt_account = None
         if paid_amount > 0:
-            account_type = {"cash": FinancialAccountType.CASH, "bank_transfer": FinancialAccountType.BANK}.get(payment_method)
-            if receipt_account_id:
-                receipt_account = FinancialAccount.query.filter_by(id=parse_int(receipt_account_id, "receipt_account_id")).with_for_update().first()
-            elif account_type:
-                code = "1000" if account_type == FinancialAccountType.CASH else "1010"
-                receipt_account = (FinancialAccount.query.join(ChartOfAccount, FinancialAccount.chart_account_id == ChartOfAccount.id)
-                    .filter(FinancialAccount.is_active.is_(True), FinancialAccount.account_type == account_type, ChartOfAccount.is_active.is_(True))
-                    .order_by(case((ChartOfAccount.account_code == code, 0), else_=1), FinancialAccount.id.asc())
-                    .with_for_update(of=FinancialAccount).first())
-            else:
-                raise ValueError("receipt_account_id is required when paid_amount is greater than zero.")
-            if not receipt_account or not receipt_account.is_active:
-                label = "Cash" if account_type == FinancialAccountType.CASH else "Bank" if account_type == FinancialAccountType.BANK else "Receipt"
-                raise LookupError(f"No active {label} account is configured. Add an account in Accounts first.")
-            if account_type and receipt_account.account_type != account_type:
-                raise ValueError("Receipt account must match the selected Cash or Bank payment method.")
+            receipt_account = SaleService.resolve_receipt_account(payment_method, receipt_account_id)
 
         total_amount = (subtotal - discount_amount + tax_amount).quantize(Decimal("0.01"))
         if total_amount < 0:
@@ -105,7 +129,7 @@ class SaleService:
         invoice_number = SaleService._generate_invoice_number()
 
         sale = Sale(
-            invoice_number=invoice_number,
+            invoice_number=invoice_number, request_key=key,
             customer_id=customer.id if customer else None,
             receipt_account_id=receipt_account.id if receipt_account else None,
             subtotal=subtotal,
@@ -140,8 +164,8 @@ class SaleService:
         if customer and balance_due > 0:
             customer.opening_balance += balance_due
 
-        AccountingService.create_sale_entry(sale, created_by_id=user_id)
-
+        journal = AccountingService.create_sale_entry(sale, created_by_id=user_id)
+        SaleService.audit(sale,"created",user_id,journal=journal,request_fingerprint=fingerprint)
         db.session.commit()
 
         return SaleService.serialize_sale(sale)
@@ -150,6 +174,10 @@ class SaleService:
     def serialize_sale(sale: Sale) -> dict:
         return {
             "id": sale.id,
+            "revision": db.session.query(db.func.max(SaleAudit.id)).filter_by(sale_id=sale.id).scalar() or 0,
+            "cancelled_at": sale.cancelled_at.isoformat() if sale.cancelled_at else None,
+            "cancelled_by_id": sale.cancelled_by_id,
+            "cancellation_reason": sale.cancellation_reason,
             "invoice_number": sale.invoice_number,
             "sale_date": sale.sale_date.isoformat(),
             "customer_id": sale.customer_id,
@@ -170,7 +198,7 @@ class SaleService:
             "balance_due": str(sale.balance_due),
             "payment_status": sale.payment_status.value,
             "sale_status": sale.sale_status.value,
-            "payment_method": sale.payment_method.value if sale.payment_method else None,
+            "payment_method": getattr(sale.payment_method,"value",sale.payment_method) if sale.payment_method else None,
             "notes": sale.notes,
             "sale_items": [
                 {
@@ -188,43 +216,125 @@ class SaleService:
         }
 
     @staticmethod
-    @atomic_commerce
-    def delete_sale(sale_id: int, user_id: int) -> dict:
-        sale = Sale.query.filter_by(id=sale_id).with_for_update().first()
-        if not sale:
-            raise LookupError("Sale not found.")
+    def effective_entry(sale):
+        audit = SaleAudit.query.filter_by(sale_id=sale.id).filter(SaleAudit.journal_id.isnot(None)).order_by(SaleAudit.id.desc()).first()
+        entries = [db.session.get(JournalEntry,audit.journal_id)] if audit else JournalEntry.query.filter_by(sale_id=sale.id).limit(2).all()
+        if len(entries)!=1 or entries[0] is None:
+            raise ValueError("Original accounting entry is unavailable or ambiguous. Reconcile this legacy bill first.")
+        entry = entries[0]
+        from collections import defaultdict
+        expected = defaultdict(lambda: Decimal("0"))
+        codes = {row.account_code: row.id for row in ChartOfAccount.query.filter(
+            ChartOfAccount.account_code.in_(("1100", "1200", "4000", "5000"))).all()}
+        if len(codes) != 4 or (sale.paid_amount and not sale.receipt_account):
+            raise ValueError("Original accounting accounts are unavailable. Reconcile this bill first.")
+        cogs = sum((money(line.quantity * line.unit_cost_snapshot) for line in sale.sale_items), Decimal("0"))
+        expected[codes["4000"]] -= sale.total_amount
+        expected[codes["5000"]] += cogs
+        expected[codes["1200"]] -= cogs
+        expected[codes["1100"]] += sale.balance_due
+        if sale.paid_amount: expected[sale.receipt_account.chart_account_id] += sale.paid_amount
+        actual = defaultdict(lambda: Decimal("0"))
+        for line in entry.lines: actual[line.account_id] += line.debit_amount - line.credit_amount
+        if {k:v for k,v in expected.items() if v} != {k:v for k,v in actual.items() if v}:
+            raise ValueError("This bill's accounting does not match its saved invoice. Reconcile it before correction or cancellation.")
+        return entry
 
-        if sale.customer_payments:
-            raise ValueError("Reverse linked customer payments before editing or deleting this sale.")
-        lock_items([line.item_id for line in sale.sale_items])
-        # Reverse inventory changes — add sold quantities back to stock
-        InventoryService.reverse_sale_stock(sale, sale.sale_items, user_id)
+    @staticmethod
+    def audit(sale,action,user_id,old=None,reason=None,journal=None,reversal=None,original=None,request_fingerprint=None):
+        db.session.flush()
+        movements = StockMovement.query.filter_by(reference_type=ReferenceType.SALE,reference_id=sale.id).order_by(StockMovement.id).all()
+        values = SaleService.serialize_sale(sale)
+        if request_fingerprint: values["request_fingerprint"] = request_fingerprint
+        db.session.add(SaleAudit(sale_id=sale.id,action=action,user_id=user_id,old_values=old,
+            new_values=values,reason=reason,journal_id=journal.id if journal else None,
+            reversal_id=reversal.id if reversal else None,original_journal_id=original.id if original else None,
+            movement_ids=[m.id for m in movements]))
 
-        # Reverse accounting entries
-        AccountingService.reverse_sale_entry(sale, user_id)
+    @staticmethod
+    def check_change(sale,payload):
+        if sale.sale_status != SaleStatus.COMPLETED: raise ValueError("Cancelled bills cannot be changed.")
+        revision = db.session.query(db.func.max(SaleAudit.id)).filter_by(sale_id=sale.id).scalar() or 0
+        if payload.get("expected_revision") != revision: raise ValueError("This bill changed. Reload it before saving.")
+        if not isinstance(payload.get("reason"),str) or not payload["reason"].strip():
+            raise ValueError("Please enter a reason for this change.")
+        if sale.customer_payments: raise ValueError("Resolve linked customer payments before correcting or cancelling this bill.")
 
-        # Reverse customer balance if applicable
-        if sale.customer and sale.balance_due > 0:
-            sale.customer.opening_balance -= sale.balance_due
+    @staticmethod
+    def safe_stock(sale):
+        # Preserve historical costing: later net activity must first be resolved.
+        from collections import defaultdict
+        for item_id in {line.item_id for line in sale.sale_items}:
+            last = StockMovement.query.filter_by(item_id=item_id,reference_type=ReferenceType.SALE,reference_id=sale.id,movement_type=MovementType.SALE).order_by(StockMovement.id.desc()).first()
+            if not last: raise ValueError("Original stock movement is missing. Reconcile this legacy bill first.")
+            effects=defaultdict(lambda:[Decimal("0"),Decimal("0")])
+            for movement in StockMovement.query.filter(StockMovement.item_id==item_id,StockMovement.id>last.id,
+                    ~((StockMovement.reference_type==ReferenceType.SALE)&(StockMovement.reference_id==sale.id))).all():
+                sign=-1 if movement.movement_type in (MovementType.SALE,MovementType.ADJUSTMENT_OUT) else 1
+                effect=effects[(movement.reference_type,movement.reference_id)]
+                effect[0]+=sign*movement.quantity;effect[1]+=sign*movement.quantity*(movement.unit_cost or Decimal("0"))
+            if any(q or v for q,v in effects.values()): raise ValueError("Later stock activity exists. Resolve later transactions before changing this bill's stock.")
+            if len({line.unit_cost_snapshot for line in sale.sale_items if line.item_id==item_id})>1:
+                raise ValueError("This bill has multiple historical costs for one item. Reconciliation is required.")
 
-        if sale.receipt_account and sale.paid_amount > 0:
-            if sale.receipt_account.current_balance < sale.paid_amount:
-                raise ValueError("Cannot delete sale: receipt account has insufficient balance to reverse payment.")
-            sale.receipt_account.current_balance -= sale.paid_amount
-
-        # Delete sale items first
-        for sale_item in sale.sale_items:
-            db.session.delete(sale_item)
-
-        # Delete the sale
-        db.session.delete(sale)
-        db.session.commit()
-
-        return {"id": sale_id}
+    @staticmethod
+    def delete_sale(sale_id,user_id,payload=None):
+        if payload is None: raise ValueError("Posted bills cannot be deleted. Use Cancel Bill with a reason and settlement confirmation.")
+        return SaleService.cancel_sale(sale_id,payload,user_id)
 
     @staticmethod
     @atomic_commerce
-    def update_sale(sale_id: int, payload: dict, user_id: int) -> dict:
+    def cancel_sale(sale_id,payload,user_id):
+        sale=Sale.query.filter_by(id=sale_id).with_for_update().populate_existing().first()
+        if not sale: raise LookupError("Bill not found.")
+        SaleService.check_change(sale,payload)
+        if payload.get("stock_recovery_confirmed") is not True: raise ValueError("Confirm the bill was incorrect or goods have been recovered. Otherwise use a supported stock reconciliation workflow.")
+        if sale.paid_amount and payload.get("payment_correction_confirmed") is not True: raise ValueError("Payment/refund settlement must be resolved before cancelling this bill.")
+        lock_items([line.item_id for line in sale.sale_items]);SaleService.safe_stock(sale)
+        old=SaleService.serialize_sale(sale);entry=SaleService.effective_entry(sale)
+        if sale.receipt_account and sale.receipt_account.current_balance < sale.paid_amount: raise ValueError("Payment account has insufficient balance to correct the recorded receipt.")
+        reversal=AccountingService.reverse_sale_entry(sale,user_id)
+        InventoryService.reverse_sale_stock(sale,sale.sale_items,user_id)
+        if sale.customer: sale.customer.opening_balance-=sale.balance_due
+        if sale.receipt_account: sale.receipt_account.current_balance-=sale.paid_amount
+        sale.sale_status=SaleStatus.VOIDED;sale.cancelled_at=datetime.now(timezone.utc);sale.cancelled_by_id=user_id;sale.cancellation_reason=payload["reason"].strip()
+        SaleService.audit(sale,"cancelled",user_id,old,payload["reason"],reversal=reversal,original=entry)
+        db.session.commit();return SaleService.serialize_sale(sale)
+
+    @staticmethod
+    @atomic_commerce
+    def update_sale(sale_id,payload,user_id):
+        sale=Sale.query.filter_by(id=sale_id).with_for_update().populate_existing().first()
+        if not sale: raise LookupError("Bill not found.")
+        SaleService.check_change(sale,payload)
+        old=SaleService.serialize_sale(sale)
+        financial_keys={"sale_items","discount_amount","tax_amount","paid_amount","customer_id","receipt_account_id","payment_method"}
+        financial=False
+        for key in financial_keys.intersection(payload):
+            if key=="sale_items":
+                _,proposed=SaleService._build_sale_item_instances(payload[key])
+                current=sale.sale_items
+                financial |= len(proposed)!=len(current) or any((a.item_id,a.quantity,a.unit_price,a.selected_unit,a.pricing_unit,a.selling_mode,a.requested_amount)!=(b.item_id,b.quantity,b.unit_price,b.selected_unit,b.pricing_unit,b.selling_mode,b.requested_amount) for a,b in zip(proposed,current))
+            elif key in ("discount_amount","tax_amount","paid_amount"): financial |= parse_decimal(payload[key],key)!=getattr(sale,key)
+            else: financial |= str(payload[key] or "")!=str(getattr(sale,key).value if hasattr(getattr(sale,key),"value") else getattr(sale,key) or "")
+        if not financial:
+            if "notes" in payload: sale.notes=payload["notes"]
+            SaleService.audit(sale,"edited",user_id,old,payload["reason"]);db.session.commit();return SaleService.serialize_sale(sale)
+        if parse_decimal(payload.get("paid_amount",sale.paid_amount),"paid_amount")<sale.paid_amount and payload.get("payment_correction_confirmed") is not True:
+            raise ValueError("Confirm the original payment was incorrect or the refund has already been settled.")
+        lock_items([line.item_id for line in sale.sale_items]+[row["item_id"] for row in payload.get("sale_items",[])])
+        SaleService.safe_stock(sale)
+        if "sale_items" in payload and payload.get("stock_recovery_confirmed") is not True:
+            raise ValueError("Confirm the correction reflects the goods actually supplied/recovered.")
+        entry=SaleService.effective_entry(sale)
+        journal,reversal=SaleService._apply_correction(sale_id,payload,user_id)
+        # Correction is posted today; original invoice date and number remain intact.
+        journal.entry_date=date.today()
+        SaleService.audit(sale,"corrected",user_id,old,payload["reason"],journal,reversal,entry)
+        db.session.commit();return SaleService.serialize_sale(sale)
+
+    @staticmethod
+    def _apply_correction(sale_id: int, payload: dict, user_id: int) -> tuple[JournalEntry, JournalEntry]:
         """Update bill totals, payment, customer, and receipt account.
 
         Logic for stock:
@@ -247,6 +357,7 @@ class SaleService:
         old_identity = {line.item_id: {name: getattr(line, name) for name in snapshot(line.item)} for line in sale.sale_items}
         old_balance_due = sale.balance_due
         old_paid = sale.paid_amount
+        old_method = sale.payment_method
         old_customer = sale.customer
         old_receipt = sale.receipt_account
         new_customer = old_customer
@@ -257,15 +368,9 @@ class SaleService:
         if old_customer is not None and old_balance_due > 0:
             old_customer.opening_balance = (old_customer.opening_balance - old_balance_due).quantize(Decimal("0.01"))
 
-        # Step 2: Reverse old receipt account balance effect
-        if old_receipt is not None and old_paid > 0:
-            new_rcpt_bal = (old_receipt.current_balance - old_paid).quantize(Decimal("0.01"))
-            if new_rcpt_bal < 0:
-                raise ValueError("Cannot update sale: receipt account balance would become invalid.")
-            old_receipt.current_balance = new_rcpt_bal
-
+        # Cash/bank balances are reconciled by their net effect after validation.
         # Step 3: Reverse old accounting journal entries
-        AccountingService.reverse_sale_entry(sale, user_id)
+        reversal = AccountingService.reverse_sale_entry(sale, user_id)
 
         # Step 4: Handle sale items update (if sale_items provided in payload)
         if "sale_items" in payload and payload.get("sale_items") is not None:
@@ -356,9 +461,6 @@ class SaleService:
             raise ValueError("paid_amount cannot exceed total_amount.")
         sale.paid_amount = paid
 
-        if sale.paid_amount > 0 and new_receipt is None:
-            raise ValueError("receipt_account_id is required when paid_amount is greater than zero.")
-
         # Step 9: Update payment method if provided
         if "payment_method" in payload:
             pm = payload.get("payment_method")
@@ -369,6 +471,15 @@ class SaleService:
                     sale.payment_method = PaymentMethodEnum(str(pm))
                 except ValueError as exc:
                     raise ValueError("Invalid payment_method.") from exc
+
+        if sale.paid_amount > 0:
+            # A method change without an explicit account follows the same
+            # Cash/Bank selection policy as a new POS sale.
+            requested_account = new_receipt.id if new_receipt else None
+            if sale.payment_method != old_method and "receipt_account_id" not in payload:
+                requested_account = None
+            new_receipt = SaleService.resolve_receipt_account(sale.payment_method, requested_account)
+            sale.receipt_account = new_receipt
 
         # Step 10: Update notes if provided
         if "notes" in payload:
@@ -390,13 +501,19 @@ class SaleService:
         if new_customer is not None and sale.balance_due > 0:
             new_customer.opening_balance = (new_customer.opening_balance + sale.balance_due).quantize(Decimal("0.01"))
 
-        # Step 13: Apply new receipt account balance effect
-        if new_receipt is not None and sale.paid_amount > 0:
-            new_receipt.current_balance = (new_receipt.current_balance + sale.paid_amount).quantize(Decimal("0.01"))
+        # Reconcile only the actual net account correction, without a temporary
+        # full refund that could incorrectly overdraw an otherwise valid account.
+        if old_receipt is new_receipt and old_receipt is not None:
+            balance=old_receipt.current_balance + sale.paid_amount-old_paid
+            if balance < 0: raise ValueError("Payment account has insufficient balance for the recorded receipt correction.")
+            old_receipt.current_balance=balance
+        else:
+            if old_receipt is not None:
+                if old_receipt.current_balance < old_paid: raise ValueError("Payment account has insufficient balance for the recorded receipt correction.")
+                old_receipt.current_balance-=old_paid
+            if new_receipt is not None:new_receipt.current_balance+=sale.paid_amount
 
         # Step 14: Create fresh accounting journal entry for updated sale
         db.session.flush()
-        AccountingService.create_sale_entry(sale, created_by_id=user_id, sale_items=accounting_sale_items)
-
-        db.session.commit()
-        return SaleService.serialize_sale(sale)
+        journal = AccountingService.create_sale_entry(sale, created_by_id=user_id, sale_items=accounting_sale_items)
+        return journal, reversal

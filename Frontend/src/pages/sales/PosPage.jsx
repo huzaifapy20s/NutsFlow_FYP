@@ -1,25 +1,31 @@
+import axiosClient from "../../api/axiosClient";
 import { variantSearchText } from "../../utils/catalog";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { ArrowUpRight, Check, CheckCircle2, ChevronRight, Keyboard, LoaderCircle, Pencil, Plus, Printer, ReceiptText, Search, ShoppingBag, Trash2, UserRound, X } from "lucide-react";
 import { fetchItems } from "../../features/items/itemsSlice";
 import { fetchCustomers } from "../../features/customers/customersSlice";
-import { addToCart, clearCart, removeFromCart, setPosField, submitSale, subtotalFromCart, updateCartItem } from "../../features/pos/posSlice";
+import { loadBillForEdit, addToCart, clearCart, removeFromCart, setPosField, submitSale, subtotalFromCart, updateCartItem } from "../../features/pos/posSlice";
 import PosLineEntry from "../../components/PosLineEntry";
 import { calculateLine, exceedsQuantity, invoiceTotals, stockDisplay, sumMoney } from "../../utils/uom";
 import { formatCurrency, formatRate, formatInputDecimal } from "../../utils/formatters";
 import "./pos.css";
 
 const EMPTY = [];
+const confirmationStyle = { display:"flex", alignItems:"flex-start", gap:8, fontSize:11, fontWeight:400, letterSpacing:0, lineHeight:1.4 };
 
 export default function PosPage() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
+  const { billId } = useParams();
+  const editingBill = Boolean(billId);
+  const [billError,setBillError] = useState("");
   const pos = useSelector(state => state.pos);
   const itemsState = useSelector(state => state.items);
   const customers = useSelector(state => state.customers.list);
-  const items = Array.isArray(itemsState.list) ? itemsState.list : EMPTY;
+  const items = useMemo(() => (Array.isArray(itemsState.list) ? itemsState.list : EMPTY).map(item => ({...item,
+    stock_quantity:sumMoney([item.stock_quantity, pos.originalQuantities?.[item.id] || "0"])})), [itemsState.list, pos.originalQuantities]);
   const customerOptions = Array.isArray(customers) ? customers : EMPTY;
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
@@ -43,6 +49,19 @@ export default function PosPage() {
     const timer = setInterval(refresh, 30000);
     return () => { clearInterval(timer); window.removeEventListener("focus", refresh); window.removeEventListener("nutsflow:records-changed", refresh); };
   }, [dispatch]);
+  useEffect(() => {
+    if (!billId) return;
+    let live = true;
+    const controller = new AbortController();
+    Promise.all([axiosClient.get(`/api/sales/${billId}`,{signal:controller.signal}), dispatch(fetchItems()).unwrap()]).then(([response,products])=>{
+      if(live) {if(response.data.data.sale_status!=="completed") throw new Error("Cancelled bills cannot be edited.");dispatch(loadBillForEdit({bill:response.data.data,items:products.data}));setBillError("");}
+    }).catch(e=>{if(live)setBillError(e.response?.data?.message || e.message || "Unable to load bill.");});
+    return ()=>{live=false;controller.abort();};
+  },[billId,dispatch]);
+  useEffect(() => {
+    if (!billId && pos.editingSaleId) dispatch(clearCart());
+  },[billId,pos.editingSaleId,dispatch]);
+  const billReady = editingBill ? pos.editingSaleId === Number(billId) : !pos.editingSaleId;
   const changedPrice = [...pos.cartItems, ...(draft ? [draft] : [])].some(row => {
     const item = items.find(i => i.id === (row.item_id || row.id));
     return item && row.sale_price != null && (row.sale_pricing_unit !== item.sale_pricing_unit || Number(row.sale_price) !== Number(item.sale_price));
@@ -57,7 +76,7 @@ export default function PosPage() {
   const percent = Math.min(100, Math.max(0, Number(String(pos.discount_percent).replace(/,/g, ".")) || 0));
   const rawPaid = String(pos.paid_amount || "0").replace(/,/g, ".");
   const paidValid = /^\d+(\.\d*)?$/.test(rawPaid);
-  const totals = invoiceTotals(String(subtotal), { percent: String(percent), paid: paidValid ? rawPaid : "0" });
+  const totals = invoiceTotals(String(subtotal), { ...(pos.discount_amount_override != null ? {discount:pos.discount_amount_override} : {percent:String(percent)}), tax:pos.tax_amount || "0", paid: paidValid ? rawPaid : "0" });
   const total = Number(totals.total);
   const customerNeeded = Number(totals.balance) > 0 && !pos.customer_id;
   const reserved = draft ? sumMoney(pos.cartItems.filter(row => row.item_id === draft.id && row.cart_id !== editingId).map(row => calculateLine(row, row).base_quantity)) : "0";
@@ -106,7 +125,7 @@ export default function PosPage() {
     setLocalError(""); setConfirmClear(false); resetEntry();
   };
   const saveBill = async (print = false) => {
-    if (!pos.cartItems.length || pos.submitting || draft) return;
+    if (!billReady || !pos.cartItems.length || pos.submitting || draft) return;
     if (cartError || !paidValid || customerNeeded) {
       setLocalError(cartError || (!paidValid ? "Enter a valid paid amount." : "Choose a customer for a balance due, or pay the full total.")); return;
     }
@@ -114,21 +133,21 @@ export default function PosPage() {
     const result = await dispatch(submitSale());
     if (submitSale.fulfilled.match(result)) {
       setSavedBill(result.payload); dispatch(fetchItems()); searchRef.current?.focus();
-      if (print) navigate(`/bills/${result.payload.id}`);
+      if (print || editingBill) navigate(`/bills/${result.payload.id}`);
     }
   };
-  const canSave = pos.cartItems.length > 0 && !pos.submitting && !draft && !cartError && paidValid && !customerNeeded;
+  const canSave = billReady && pos.cartItems.length > 0 && !pos.submitting && !draft && !cartError && paidValid && !customerNeeded;
   const hint = draft ? "Add or update the current item to finish this bill." : customerNeeded ? "Credit sale? Select a customer. Cash sale? Choose Exact below." : "";
 
   return <div className="pos-shell">
     <div className="pos-toolbar"><div className="flex min-w-0 items-center gap-3"><div className="pos-toolbar-icon"><ReceiptText size={19} /></div>
-      <div><h1 className="text-lg font-bold tracking-tight text-slate-950">Point of sale</h1><p className="text-[11px] text-slate-500">Search. Add. Bill.</p></div><span className="pos-session-badge"><span /> New sale</span></div>
+      <div><h1 className="text-lg font-bold tracking-tight text-slate-950">Point of sale</h1><p className="text-[11px] text-slate-500">Search. Add. Bill.</p></div><span className="pos-session-badge"><span /> {editingBill ? `Editing ${pos.invoice_number || "bill"}` : "New sale"}</span></div>
       <div className="flex shrink-0 items-center gap-2"><Link to="/bills" className="pos-text-button">Recent bills <ArrowUpRight size={14} /></Link>
-        {confirmClear ? <><button type="button" className="pos-text-button text-rose-700" onClick={() => { dispatch(clearCart()); resetEntry(); setConfirmClear(false); setSavedBill(null); setLocalError(""); }}>Clear all?</button>
+        {confirmClear ? <><button type="button" className="pos-text-button text-rose-700" onClick={() => { dispatch(clearCart()); resetEntry(); setConfirmClear(false); setSavedBill(null); setLocalError(""); if(editingBill) navigate("/sales/pos"); }}>Clear all?</button>
           <button type="button" className="pos-icon-button" aria-label="Keep current bill" onClick={() => setConfirmClear(false)}><X size={15} /></button></> :
           <button type="button" className="pos-text-button" disabled={pos.submitting || (!pos.cartItems.length && !draft)} onClick={() => setConfirmClear(true)}><Plus size={15} /> New bill</button>}</div></div>
 
-    <div className="pos-workspace"><section className="pos-bill-panel" aria-label="Sale items">
+    {(billError || !billReady) && <p role="status" className="text-sm text-rose-700">{billError || "Loading bill for editing..."}</p>}<div className="pos-workspace"><section className="pos-bill-panel" aria-label="Sale items">
       <div className="pos-search-zone" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setSearchOpen(false); }}>
         <div className="pos-search-input"><Search size={20} strokeWidth={1.8} />
           <input ref={searchRef} autoFocus type="search" className="no-native-search-clear" aria-label="Search products" role="combobox" aria-autocomplete="list" aria-controls="pos-search-results"
@@ -170,14 +189,25 @@ export default function PosPage() {
 
         <div className="pos-payment-grid"><div><label htmlFor="pos-discount">Discount (%)</label><div className="pos-input-suffix"><input id="pos-discount" type="number" min="0" max="100" step="any" value={pos.discount_percent} onChange={event => field("discount_percent", event.target.value)} /><span>%</span></div></div>
           <div><div className="pos-paid-label"><label htmlFor="pos-paid">Paid (PKR)</label><button type="button" title="Pay the exact total (F8)" onClick={() => field("paid_amount", totals.total)}>Exact <kbd>F8</kbd></button></div><input id="pos-paid" type="text" inputMode="decimal" value={pos.paid_amount} onChange={event => field("paid_amount", event.target.value.replace(/[^\d.,]/g, ""))} /></div></div>
+        {editingBill&&<div className="pos-note-field">
+          <label>Correction reason<input value={pos.correction_reason} onChange={e=>field("correction_reason",e.target.value)} /></label>
+          <label className="mt-2" style={confirmationStyle}>
+            <input type="checkbox" style={{width:"auto",flexShrink:0}} checked={pos.stock_recovery_confirmed} onChange={e=>field("stock_recovery_confirmed",e.target.checked)}/>
+            This corrects an incorrect bill and reflects the goods actually supplied or recovered.
+          </label>
+          {Number(totals.paid)<Number(pos.original_paid)&&<label className="mt-2" style={confirmationStyle}>
+            <input type="checkbox" style={{width:"auto",flexShrink:0}} checked={pos.payment_correction_confirmed} onChange={e=>field("payment_correction_confirmed",e.target.checked)}/>
+            The recorded payment was incorrect or any refund has already been settled.
+          </label>}
+        </div>}
         <div className="pos-note-field"><label htmlFor="pos-notes">Note <span>optional</span></label><input id="pos-notes" placeholder="Add a note to this bill" value={pos.notes} onChange={event => field("notes", event.target.value)} /></div></div>
       <div className="pos-payment-summary">
         <div className="pos-summary-row"><span>Subtotal</span><span>{formatCurrency(subtotal)}</span></div><div className="pos-summary-row"><span>Discount {percent > 0 ? `(${percent}%)` : ""}</span><span>{Number(totals.discount) > 0 ? "− " : ""}{formatCurrency(totals.discount)}</span></div>
-        <div className="pos-grand-total"><span>Total payable<small>PKR</small></span><strong>{total.toLocaleString("en-PK", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></div>
+        {Number(pos.tax_amount) > 0 && <div className="pos-summary-row"><span>Tax</span><span>{formatCurrency(pos.tax_amount)}</span></div>}<div className="pos-grand-total"><span>Total payable<small>PKR</small></span><strong>{total.toLocaleString("en-PK", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></div>
         <div className={`pos-balance ${Number(totals.balance) > 0 ? "has-balance" : ""}`}><span>{Number(totals.balance) > 0 ? "Balance due" : "Balance settled"}</span><strong>{formatCurrency(totals.balance)}</strong></div>
         <div className="pos-checkout-message" aria-live="polite">{localError || pos.error || cartError || !paidValid ? <p role="alert" className="text-rose-700">{localError || pos.error || cartError || "Enter a valid paid amount."}</p> : savedBill ? <p role="status" className="flex items-center gap-1.5 text-emerald-700"><CheckCircle2 size={13} />{savedBill.invoice_number} saved <Link to={`/bills/${savedBill.id}`} aria-label="View saved bill"><ArrowUpRight size={13} /></Link></p> : hint ? <p>{hint}</p> : <p className="flex items-center gap-1.5 text-emerald-700"><Check size={12} />{pos.cartItems.length ? "Ready to generate your bill" : "Add items to begin"}</p>}</div>
-        <button ref={saveRef} type="button" className="pos-save-button" disabled={!canSave} onClick={() => saveBill(false)}>{pos.submitting ? <LoaderCircle size={17} className="animate-spin" /> : <ReceiptText size={17} />}{pos.submitting ? "Saving bill..." : "Save bill"}<kbd>F9</kbd></button>
-        <button type="button" className="pos-print-button" disabled={!canSave} onClick={() => saveBill(true)}><Printer size={15} /> Save & print</button>
+        <button ref={saveRef} type="button" className="pos-save-button" disabled={!canSave} onClick={() => saveBill(false)}>{pos.submitting ? <LoaderCircle size={17} className="animate-spin" /> : <ReceiptText size={17} />}{pos.submitting ? "Saving bill..." : editingBill ? "Update bill" : "Save bill"}<kbd>F9</kbd></button>
+        <button type="button" className="pos-print-button" disabled={!canSave} onClick={() => saveBill(true)}><Printer size={15} />{editingBill ? " Update & print" : " Save & print"}</button>
       </div>
     </aside></div>
     <div className="pos-shortcuts"><span><Keyboard size={13} /> Keyboard ready</span><span><kbd>F2</kbd> Search <kbd>Enter</kbd> Add item <kbd>F8</kbd> Exact payment <kbd>F9</kbd> Save bill <kbd>Esc</kbd> Cancel entry</span></div>

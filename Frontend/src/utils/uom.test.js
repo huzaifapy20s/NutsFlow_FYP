@@ -115,3 +115,8 @@ test("discount changes preserve partial payments and clamp overpayments", () => 
   assert.equal(paidAfterDiscountChange("1000", "50", "10", "0.00"), "0.00");
   assert.equal(paidAfterDiscountChange("1000", "50", "10", "invalid"), "invalid");
 });
+
+test("edited bill discount sync preserves fixed historical discounts and tax", () => {
+  assert.equal(paidAfterDiscountChange("100", "7.77", "10", "104.23", {tax:"12",previousDiscount:"7.77"}), "102.00");
+  assert.equal(paidAfterDiscountChange("100", "10", "0", "102.00", {tax:"12"}), "112.00");
+});

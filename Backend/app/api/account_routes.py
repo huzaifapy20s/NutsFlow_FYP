@@ -668,7 +668,24 @@ def get_customer_ledger(customer_id: int):
         if not customer:
             return error_response("Customer not found.", 404)
 
-        sales = Sale.query.filter_by(customer_id=customer_id).order_by(Sale.sale_date.asc(), Sale.id.asc()).all()
+        from app.models import SaleAudit
+        audits = SaleAudit.query.order_by(SaleAudit.id).all()
+        audited_ids = {a.sale_id for a in audits if a.action in ("created","corrected","cancelled")}
+        sales = Sale.query.filter_by(customer_id=customer_id).filter(Sale.sale_status=="completed", ~Sale.id.in_(audited_ids)).order_by(Sale.sale_date.asc(), Sale.id.asc()).all()
+        bill_effects=[]
+        seen=set()
+        def due(snapshot):
+            return _money(snapshot.get("balance_due",0)) if snapshot and snapshot.get("customer_id")==customer_id and snapshot.get("sale_status")=="completed" else _MONEY_ZERO
+        for audit in audits:
+            if audit.action not in ("created","corrected","cancelled"):continue
+            if audit.sale_id not in seen and audit.action != "created" and due(audit.old_values):
+                old=audit.old_values
+                bill_effects.append((audit.sale_id,datetime.fromisoformat(old["sale_date"]),due(old),f"Original bill {old['invoice_number']}"))
+            seen.add(audit.sale_id)
+            delta=due(audit.new_values)-due(audit.old_values)
+            if delta:
+                stamp=datetime.fromisoformat(audit.new_values["sale_date"]) if audit.action=="created" else audit.created_at
+                bill_effects.append((audit.sale_id,stamp,delta,f"Bill {audit.new_values['invoice_number']}: {audit.action}"))
         payments = CustomerPayment.query.filter_by(customer_id=customer_id).order_by(
             CustomerPayment.payment_date.asc(), CustomerPayment.id.asc()
         ).all()
@@ -709,7 +726,7 @@ def get_customer_ledger(customer_id: int):
         # Remove manual rows from current balance before reconstructing true opening,
         # then append manual rows in chronological order so the final running balance
         # matches the Customers page balance due.
-        derived_opening_balance = _money(customer.opening_balance) - manual_adjustment_total
+        derived_opening_balance = _money(customer.opening_balance) - manual_adjustment_total - sum((effect[2] for effect in bill_effects), _MONEY_ZERO)
 
         initial_paid_at_sale_by_id: dict[int, Decimal] = {}
         for sale in sales:
@@ -767,6 +784,11 @@ def get_customer_ledger(customer_id: int):
                     debit=_MONEY_ZERO,
                     credit=initial_paid_at_sale,
                 )
+
+        for sale_id, stamp, delta, description in bill_effects:
+            _append_ledger_row(ledger_entries,sort_at=_ledger_sort_value(stamp,stamp),sequence=10,source_id=sale_id,
+                date_value=stamp,description=description,reference_type="sale",reference_id=sale_id,
+                debit=max(delta,_MONEY_ZERO),credit=max(-delta,_MONEY_ZERO))
 
         for payment in payments:
             notes_suffix = f" - {payment.notes}" if getattr(payment, "notes", None) else ""

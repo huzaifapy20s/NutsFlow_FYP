@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, String, Text, UniqueConstraint, text
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, String, Text, UniqueConstraint, JSON, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import MONEY_PRECISION, db, enum_column
@@ -35,6 +35,10 @@ class Sale(TimestampMixin, db.Model):
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    request_key = db.Column(String(80), unique=True)
+    cancelled_at = db.Column(DateTime(timezone=True))
+    cancelled_by_id = db.Column(db.Integer, ForeignKey("users.id"))
+    cancellation_reason = db.Column(Text)
     invoice_number: Mapped[str] = mapped_column(String(100), nullable=False)
     customer_id: Mapped[int | None] = mapped_column(
         ForeignKey("customers.id", ondelete="SET NULL"),
@@ -93,7 +97,7 @@ class Sale(TimestampMixin, db.Model):
         back_populates="sale_receipts",
         foreign_keys=[receipt_account_id],
     )
-    created_by: Mapped["User"] = relationship(back_populates="sales_created")
+    created_by: Mapped["User"] = relationship(back_populates="sales_created", foreign_keys=[created_by_id])
     sale_items: Mapped[list["SaleItem"]] = relationship(
         back_populates="sale",
         cascade="all, delete-orphan",
@@ -104,3 +108,17 @@ class Sale(TimestampMixin, db.Model):
     journal_entries: Mapped[list["JournalEntry"]] = relationship(
         back_populates="sale"
     )
+
+class SaleAudit(TimestampMixin, db.Model):
+    __tablename__ = "sale_audits"
+    id = db.Column(db.Integer, primary_key=True)
+    sale_id = db.Column(db.Integer, ForeignKey("sales.id", ondelete="RESTRICT"), nullable=False, index=True)
+    action = db.Column(String(30), nullable=False)
+    old_values = db.Column(JSON)
+    new_values = db.Column(JSON)
+    reason = db.Column(Text)
+    user_id = db.Column(db.Integer, ForeignKey("users.id"), nullable=False)
+    journal_id = db.Column(db.Integer, ForeignKey("journal_entries.id"))
+    reversal_id = db.Column(db.Integer, ForeignKey("journal_entries.id"))
+    original_journal_id = db.Column(db.Integer, ForeignKey("journal_entries.id"))
+    movement_ids = db.Column(JSON)

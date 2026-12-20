@@ -26,6 +26,16 @@ def almond(**overrides):
         sale_pricing_unit="kg", purchase_pricing_unit="kg", weight_precision=D(overrides.get("precision", "0.001")))
 
 
+def bill_change_context(sale_id):
+    return dict(expected_revision=SaleService.serialize_sale(db.session.get(Sale,sale_id))["revision"],reason="Correcting an incorrectly recorded bill",stock_recovery_confirmed=True,payment_correction_confirmed=True)
+
+
+def move_bill_date(sale_id, stamp):
+    from app.models import SaleAudit
+    db.session.get(Sale,sale_id).sale_date=stamp
+    for entry in JournalEntry.query.filter_by(sale_id=sale_id):entry.entry_date=stamp.date()
+    for audit in SaleAudit.query.filter_by(sale_id=sale_id):audit.new_values={**audit.new_values,"sale_date":stamp.isoformat()}
+
 class UomArithmeticTests(unittest.TestCase):
     def test_acceptance_weight_prices(self):
         for q, unit, expected in [("1", "kg", "2500"), ("250", "g", "625"), ("500", "mg", "1.25")]:
@@ -116,10 +126,10 @@ class CommerceTests(unittest.TestCase):
         self.purchase()
         for day in (20, 1):
             sale = self.sale()
-            db.session.get(Sale, sale["id"]).sale_date = datetime(2026, 12, day, 12)
+            move_bill_date(sale["id"], datetime(2026, 12, day, 12))
             db.session.commit()
         old = self.sale()
-        db.session.get(Sale, old["id"]).sale_date = datetime(2026, 11, 30, 12)
+        move_bill_date(old["id"], datetime(2026, 11, 30, 12))
         expense_chart = ChartOfAccount.query.filter_by(account_code="6000").one()
         for day, amount in ((date(2026,12,20), "20"), (date(2026,12,1), "30"), (date(2026,11,30), "50")):
             db.session.add(Expense(expense_date=day, amount=D(amount), description="Test expense",
@@ -174,7 +184,7 @@ class CommerceTests(unittest.TestCase):
         self.assertEqual(bank.current_balance, D("300"))
         self.assertEqual(self.cash.current_balance, opening_cash + D("100"))
         self.assert_balanced()
-        SaleService.delete_sale(bank_sale["id"], self.user_id)
+        SaleService.delete_sale(bank_sale["id"], self.user_id, bill_change_context(bank_sale["id"]))
         self.assertEqual(bank.current_balance, D("0"))
         self.assertEqual(self.cash.current_balance, opening_cash + D("100"))
         self.assert_balanced()
@@ -192,6 +202,25 @@ class CommerceTests(unittest.TestCase):
         self.assertEqual(self.cash.current_balance, cash)
         self.assertEqual(Sale.query.count(), 0)
         self.assertEqual(JournalEntry.query.count(), journals)
+
+    def test_pos_bill_update_resolves_changed_payment_method_without_new_invoice(self):
+        self.purchase()
+        chart=ChartOfAccount(account_code="1010",account_name="Bank",account_type=ChartAccountType.ASSET,is_active=True)
+        db.session.add(chart);db.session.flush()
+        bank=FinancialAccount(account_name="Bank",account_type=FinancialAccountType.BANK,chart_account_id=chart.id,current_balance=D("0"),opening_balance=D("0"))
+        db.session.add(bank);db.session.commit()
+        opening=self.cash.current_balance
+        original=self.sale(paid_amount="300",payment_method="cash")
+        updated=SaleService.update_sale(original["id"], {**bill_change_context(original["id"]), "receipt_account_id":None,"payment_method":"bank_transfer","paid_amount":"300","discount_amount":"0","tax_amount":"0",
+            "sale_items":[{"item_id":self.item.id,"quantity":"120","selected_unit":"g","pricing_unit":"kg","unit_price":"2500"}]},self.user_id)
+        self.assertEqual(updated["id"],original["id"])
+        self.assertEqual(updated["invoice_number"],original["invoice_number"])
+        self.assertEqual(Sale.query.count(),1)
+        self.assertEqual(updated["receipt_account_id"],bank.id)
+        self.assertEqual(self.cash.current_balance,opening)
+        self.assertEqual(bank.current_balance,D("300"))
+        self.assertEqual(self.item.stock_quantity,D("49880"))
+        self.assert_balanced()
 
     def test_purchase_amount_sale_cogs_profit_and_accounting(self):
         purchase = self.purchase()
@@ -226,11 +255,11 @@ class CommerceTests(unittest.TestCase):
         self.purchase()
         opening_cash = self.cash.current_balance
         sale = self.sale(paid_amount="300", receipt_account_id=self.cash.id)
-        SaleService.update_sale(sale["id"], {"sale_items": [{"item_id": self.item.id, "quantity": "250", "selected_unit": "g", "unit_price": "2500"}], "paid_amount": "625"}, self.user_id)
+        SaleService.update_sale(sale["id"], {**bill_change_context(sale["id"]), "sale_items": [{"item_id": self.item.id, "quantity": "250", "selected_unit": "g", "unit_price": "2500"}], "paid_amount": "625"}, self.user_id)
         self.assertEqual(self.item.stock_quantity, D("49750"))
         self.assertEqual(self.cash.current_balance, opening_cash + D("625"))
         self.assert_balanced()
-        SaleService.delete_sale(sale["id"], self.user_id)
+        SaleService.delete_sale(sale["id"], self.user_id, bill_change_context(sale["id"]))
         self.assertEqual(self.item.stock_quantity, D("50000"))
         self.assertEqual(self.cash.current_balance, opening_cash)
         self.assert_balanced()
@@ -267,7 +296,7 @@ class CommerceTests(unittest.TestCase):
     def test_purchase_can_be_reversed_after_downstream_sale_is_reversed(self):
         purchase = self.purchase()
         sale = self.sale()
-        SaleService.delete_sale(sale["id"], self.user_id)
+        SaleService.delete_sale(sale["id"], self.user_id, bill_change_context(sale["id"]))
         PurchaseService.delete_purchase(purchase["id"], self.user_id)
         self.assertEqual(self.item.stock_quantity, D("0"))
         self.assertEqual(self.supplier.opening_balance, D("0"))
@@ -344,7 +373,7 @@ class CommerceTests(unittest.TestCase):
         self.purchase()
         sale = self.sale()
         with self.assertRaises(ValueError):
-            SaleService.update_sale(sale["id"], {"sale_items": [{"item_id": self.item.id, "quantity": "999"}]}, self.user_id)
+            SaleService.update_sale(sale["id"], {**bill_change_context(sale["id"]), "sale_items": [{"item_id": self.item.id, "quantity": "999"}]}, self.user_id)
         saved = SaleService.serialize_sale(db.session.get(Sale, sale["id"]))
         self.assertEqual(D(saved["total_amount"]), D("300"))
         self.assertEqual(self.item.stock_quantity, D("49880"))
