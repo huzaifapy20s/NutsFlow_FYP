@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 from decimal import Decimal
 
-from sqlalchemy import CheckConstraint, ForeignKey, Index, String, UniqueConstraint, text
+from sqlalchemy import Boolean, CheckConstraint, ForeignKey, Index, String, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import MONEY_PRECISION, db, enum_column
@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from app.models.chart_of_account import ChartOfAccount
     from app.models.customer_payment import CustomerPayment
     from app.models.expense import Expense
+    from app.models.journal_entry import JournalEntry
     from app.models.purchase import Purchase
     from app.models.sale import Sale
     from app.models.supplier_payment import SupplierPayment
@@ -47,20 +48,42 @@ class FinancialAccount(TimestampMixin, db.Model):
     opening_balance: Mapped[Decimal] = mapped_column(
         MONEY_PRECISION,
         nullable=False,
+        default=Decimal("0.00"),
         server_default=text("0.00"),
     )
     current_balance: Mapped[Decimal] = mapped_column(
         MONEY_PRECISION,
         nullable=False,
+        default=Decimal("0.00"),
         server_default=text("0.00"),
+    )
+    opening_journal_id: Mapped[int | None] = mapped_column(
+        ForeignKey(
+            "journal_entries.id",
+            name="fk_financial_accounts_opening_journal_id",
+            ondelete="RESTRICT",
+            use_alter=True,
+        ),
+        nullable=True,
+        unique=True,
+    )
+    allow_overdraft: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
     )
     is_active: Mapped[bool] = mapped_column(
         nullable=False,
+        default=True,
         server_default=text("true"),
     )
 
     chart_account: Mapped["ChartOfAccount"] = relationship(
         back_populates="financial_accounts"
+    )
+    opening_journal: Mapped["JournalEntry | None"] = relationship(
+        foreign_keys=[opening_journal_id]
     )
 
     purchase_receipts: Mapped[list["Purchase"]] = relationship(

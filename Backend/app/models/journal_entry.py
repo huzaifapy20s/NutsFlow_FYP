@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 from datetime import date
 
-from sqlalchemy import Date, ForeignKey, Index, Text
+from sqlalchemy import Date, ForeignKey, Index, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import db, enum_column
@@ -62,8 +62,26 @@ class JournalEntry(TimestampMixin, db.Model):
         ForeignKey("expenses.id", ondelete="SET NULL"),
         nullable=True,
     )
+    reversed_entry_id: Mapped[int | None] = mapped_column(
+        ForeignKey("journal_entries.id", ondelete="RESTRICT"),
+        nullable=True,
+        unique=True,
+    )
+    request_key: Mapped[str | None] = mapped_column(
+        String(80),
+        nullable=True,
+        unique=True,
+    )
+    operation_type: Mapped[str | None] = mapped_column(
+        String(40),
+        nullable=True,
+    )
 
     created_by: Mapped["User"] = relationship(back_populates="journal_entries_created")
+    reversed_entry: Mapped["JournalEntry | None"] = relationship(
+        remote_side="JournalEntry.id",
+        foreign_keys=[reversed_entry_id],
+    )
     lines: Mapped[list["JournalEntryLine"]] = relationship(
         back_populates="journal_entry",
         cascade="all, delete-orphan",
@@ -72,9 +90,9 @@ class JournalEntry(TimestampMixin, db.Model):
     sale: Mapped["Sale"] = relationship(back_populates="journal_entries")
     purchase: Mapped["Purchase"] = relationship(back_populates="journal_entries")
     customer_payment: Mapped["CustomerPayment"] = relationship(
-        back_populates="journal_entries"
+        back_populates="journal_entries", foreign_keys=[customer_payment_id]
     )
     supplier_payment: Mapped["SupplierPayment"] = relationship(
-        back_populates="journal_entries"
+        back_populates="journal_entries", foreign_keys=[supplier_payment_id]
     )
     expense: Mapped["Expense"] = relationship(back_populates="journal_entries")

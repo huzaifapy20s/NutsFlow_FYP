@@ -18,6 +18,7 @@ const initialState = {
   receipt_account_id: "",
   paid_amount: "0.00",
   payment_method: "cash",
+  due_date: "",
   notes: "",
   /** 0–100, applied to line subtotal */
   discount_percent: "0",
@@ -79,6 +80,7 @@ export const submitSale = createAsyncThunk("pos/submitSale", async (_, { getStat
       receipt_account_id: state.editingSaleId ? state.receipt_account_id || null : null,
       paid_amount: paidStr,
       payment_method: state.payment_method,
+      due_date: state.due_date || null,
       notes: state.notes,
       discount_amount: String(discount_amount.toFixed(2)),
       tax_amount: state.tax_amount || "0.00",
@@ -120,7 +122,7 @@ const posSlice = createSlice({
       });
       return {...initialState, request_key:nanoid(), revision:bill.revision, original_paid:bill.paid_amount, editingSaleId:bill.id, originalQuantities, cartItems, invoice_number:bill.invoice_number,
         customer_id:bill.customer_id ? String(bill.customer_id) : "", receipt_account_id:bill.receipt_account_id ? String(bill.receipt_account_id) : "",
-        paid_amount:formatInputDecimal(bill.paid_amount), payment_method:bill.payment_method || "cash", notes:bill.notes || "",
+        paid_amount:formatInputDecimal(bill.paid_amount), payment_method:bill.payment_method || "cash", due_date:bill.due_date || "", notes:bill.notes || "",
         discount_percent:Number(bill.subtotal) ? formatDecimal(Number(bill.discount_amount)/Number(bill.subtotal)*100) : "0",
         discount_amount_override:bill.discount_amount, tax_amount:bill.tax_amount || "0"};
     },

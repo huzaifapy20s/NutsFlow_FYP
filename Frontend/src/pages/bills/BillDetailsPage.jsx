@@ -1,3 +1,4 @@
+import PaymentModal from "../../components/PaymentModal";
 import ReturnModal from "../../components/ReturnModal";
 import { useSelector } from "react-redux";
 import BillSafetyModal from "../../components/BillSafetyModal";
@@ -28,7 +29,7 @@ import {
 } from "lucide-react";
 
 
-import { formatCurrency } from "../../utils/formatters";
+import { formatCurrency, paymentStatusLabel } from "../../utils/formatters";
 
 
 
@@ -45,7 +46,7 @@ function formatDate(value) {
 }
 
 function normalizeStatus(status) {
-  return String(status || "unpaid").replace(/_/g, " ");
+  return paymentStatusLabel(status);
 }
 
 function StatusBadge({ status }) {
@@ -73,6 +74,7 @@ export default function BillDetailsPage() {
 
   const navigate = useNavigate();
   const [returnId,setReturnId]=useState(null);
+  const [paymentTarget, setPaymentTarget] = useState(null);
   const [safety,setSafety] = useState(null);
   const admin = useSelector(state=>state.auth.user?.role) === "admin";
   const [searchTerm, setSearchTerm] = useState("");
@@ -102,6 +104,7 @@ export default function BillDetailsPage() {
 
   return (
     <div className="space-y-6">
+      {paymentTarget&&<PaymentModal kind="customer" partyId={paymentTarget.customer_id} invoiceId={paymentTarget.id} onClose={()=>setPaymentTarget(null)} onSaved={()=>listing.reload()}/>}
       {returnId&&<ReturnModal kind="sales" invoiceId={returnId} onClose={()=>setReturnId(null)} onSaved={()=>listing.reload()}/>}
       {safety&&<BillSafetyModal selection={safety} onClose={()=>setSafety(null)} onSaved={listing.reload}/>}
       <CompactPageHeader title="Bills" subtitle="Sales invoices and collections" />
@@ -218,7 +221,7 @@ export default function BillDetailsPage() {
                           </span>
                         </td>
                         <td className="px-5 py-4 align-middle">
-                          <span className={`status-badge ${bill.sale_status === "voided" ? "status-due" : "status-good"}`}>{bill.sale_status === "voided" ? "Cancelled" : bill.return_status && bill.return_status!=="completed" ? bill.return_status.replaceAll("_"," ") : "Completed"}</span><StatusBadge status={bill.payment_status} />
+                          <span className={`status-badge ${bill.sale_status === "voided" ? "status-due" : "status-good"}`}>{bill.sale_status === "voided" ? "Cancelled" : bill.return_status && bill.return_status!=="completed" ? bill.return_status.replaceAll("_"," ") : "Completed"}</span><StatusBadge status={bill.payment_status} />{bill.sale_status !== "voided" && (bill.paid_later || bill.paid_in_installments || bill.payment_count > 1 || bill.payment_status === "partial") && <span className="status-badge" title={`${bill.payment_count || 1} active payment(s)`}>{bill.payment_status === "paid" ? bill.paid_in_installments ? "Paid in installments" : "Paid later" : "Installment payment"}</span>}
                         </td>
                         <td className="px-5 py-4 text-right align-middle">
                           <ActionMenu open={activeActionBill === bill.id} onClose={() => setActiveActionBill(null)}>
@@ -251,6 +254,7 @@ export default function BillDetailsPage() {
                                   </button>
                                 </div>
                                 <div className="flex flex-col gap-1 p-2">
+                                  {admin && bill.customer_id && <button type="button" className="secondary-btn" onClick={()=>{setPaymentTarget(bill);setActiveActionBill(null);}}>Receive Payment / History</button>}
                                   <button
                                     type="button"
                                     className="flex items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium text-slate-700 transition hover:bg-slate-100"

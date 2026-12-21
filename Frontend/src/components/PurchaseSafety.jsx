@@ -1,32 +1,11 @@
+import InvoiceHistory from "./InvoiceHistory";
 import { useEffect, useState } from "react";
 import ModalFrame from "./common/ModalFrame";
-import ResponsiveTable from "./common/ResponsiveTable";
-import Pagination from "./common/Pagination";
-import ListFeedback from "./common/ListFeedback";
-import useServerList from "../hooks/useServerList";
 import axiosClient from "../api/axiosClient";
 import { formatCurrency } from "../utils/formatters";
 
 export function PurchaseHistory({ purchaseId }) {
-  const history = useServerList(`/api/purchases/${purchaseId}/history`);
-  return <>
-    <ListFeedback list={history}/>
-    {!history.loading && !history.error && !history.rows.length && <p className="text-xs text-slate-500">No recorded history. Legacy history is unavailable.</p>}
-    <ResponsiveTable><table><thead><tr>{["Date", "Action", "Reason / Changes", "User"].map(title=><th key={title}>{title}</th>)}</tr></thead>
-      <tbody>{history.rows.map(row=><tr key={row.id}>
-        <td>{new Date(row.created_at).toLocaleString()}</td><td>{row.action}</td>
-        <td>{row.reason}
-          {row.old_values && <p>Total: {formatCurrency(row.old_values.total_amount)} &rarr; {formatCurrency(row.new_values.total_amount)}</p>}
-          <details><summary>Invoice and accounting references</summary>
-            <p>Original #{row.original_journal_id || "-"}; posting #{row.journal_id || "-"}; reversal #{row.reversal_id || "-"}</p>
-            <p>Stock movements: {row.movement_ids?.join(", ") || "-"}</p>
-            <p>Price history: {row.price_change_ids?.join(", ") || "-"}</p>
-            <pre className="whitespace-pre-wrap break-all text-[10px]">{JSON.stringify({before:row.old_values,after:row.new_values},null,2)}</pre>
-          </details>
-        </td><td>{row.performed_by}</td>
-      </tr>)}</tbody></table></ResponsiveTable>
-    <Pagination pagination={history.pagination} onPageChange={history.setPage} loading={history.loading}/>
-  </>;
+  return <InvoiceHistory kind="supplier" invoiceId={purchaseId}/>;
 }
 
 export function PurchaseCancelModal({ purchaseId, onClose, onSaved }) {

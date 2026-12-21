@@ -277,11 +277,13 @@ class CommerceTests(unittest.TestCase):
         self.assertEqual(updated["id"], purchase["id"])
         self.assertEqual(self.item.stock_quantity, D("25000"))
         self.assertEqual(self.item.average_cost, D("2"))
-        self.assertEqual(self.supplier.opening_balance, D("48000"))
+        self.assertEqual(self.supplier.current_balance, D("48000"))
+        self.assertEqual(self.supplier.opening_balance, D("0"))
         self.assertEqual(self.cash.current_balance, opening_cash - D("2000"))
         self.assert_balanced()
         PurchaseService.delete_purchase(purchase["id"], self.user_id, purchase_change_context(purchase["id"]))
         self.assertEqual(self.item.stock_quantity, D("0"))
+        self.assertEqual(self.supplier.current_balance, D("0"))
         self.assertEqual(self.supplier.opening_balance, D("0"))
         self.assertEqual(self.cash.current_balance, opening_cash)
         self.assertEqual(Purchase.query.count(), 1)
@@ -304,6 +306,7 @@ class CommerceTests(unittest.TestCase):
         SaleService.delete_sale(sale["id"], self.user_id, bill_change_context(sale["id"]))
         PurchaseService.delete_purchase(purchase["id"], self.user_id, purchase_change_context(purchase["id"]))
         self.assertEqual(self.item.stock_quantity, D("0"))
+        self.assertEqual(self.supplier.current_balance, D("0"))
         self.assertEqual(self.supplier.opening_balance, D("0"))
         self.assert_balanced()
 
@@ -382,7 +385,8 @@ class CommerceTests(unittest.TestCase):
         saved = SaleService.serialize_sale(db.session.get(Sale, sale["id"]))
         self.assertEqual(D(saved["total_amount"]), D("300"))
         self.assertEqual(self.item.stock_quantity, D("49880"))
-        self.assertEqual(self.customer.opening_balance, D("300"))
+        self.assertEqual(self.customer.current_balance, D("300"))
+        self.assertEqual(self.customer.opening_balance, D("0"))
         self.assert_balanced()
 
     def test_auth_items_payments_and_expenses_api_regression(self):
@@ -411,9 +415,10 @@ class CommerceTests(unittest.TestCase):
         self.purchase()
         sale = self.sale()
         payment = client.post("/api/payments/customer", headers=headers, json={"customer_id": self.customer.id,
-            "sale_id": sale["id"], "account_id": self.cash.id, "amount": "100", "payment_method": "cash"})
+            "sale_id": sale["id"], "account_id": self.cash.id, "amount": "100", "payment_method": "cash", "request_key": "receipt-test", "payment_date": "2026-01-01"})
         self.assertEqual(payment.status_code, 201, payment.get_json())
-        self.assertEqual(self.customer.opening_balance, D("200"))
+        self.assertEqual(self.customer.current_balance, D("200"))
+        self.assertEqual(self.customer.opening_balance, D("0"))
         expense_account = ChartOfAccount.query.filter_by(account_code="6000").one()
         expense = client.post("/api/expenses", headers=headers, json={"expense_date": "2026-12-19",
             "expense_category_account_id": expense_account.id, "paid_from_account_id": self.cash.id,

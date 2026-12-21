@@ -48,9 +48,9 @@ class User(TimestampMixin, db.Model):
     )
 
     purchases_created: Mapped[list["Purchase"]] = relationship(back_populates="created_by", foreign_keys="Purchase.created_by_id")
-    supplier_payments_created: Mapped[list["SupplierPayment"]] = relationship(back_populates="created_by")
+    supplier_payments_created: Mapped[list["SupplierPayment"]] = relationship(back_populates="created_by", foreign_keys="SupplierPayment.created_by_id")
     sales_created: Mapped[list["Sale"]] = relationship(back_populates="created_by", foreign_keys="Sale.created_by_id")
-    customer_payments_created: Mapped[list["CustomerPayment"]] = relationship(back_populates="created_by")
+    customer_payments_created: Mapped[list["CustomerPayment"]] = relationship(back_populates="created_by", foreign_keys="CustomerPayment.created_by_id")
     stock_movements_created: Mapped[list["StockMovement"]] = relationship(back_populates="created_by")
     journal_entries_created: Mapped[list["JournalEntry"]] = relationship(back_populates="created_by")
     expenses_created: Mapped[list["Expense"]] = relationship(back_populates="created_by", foreign_keys="Expense.created_by_id")

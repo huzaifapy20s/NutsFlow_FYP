@@ -9,7 +9,7 @@
   input,
   select,
   textarea {
-    @apply w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm outline-none transition focus:border-amber-600 focus:ring-2 focus:ring-amber-100;
+    @apply w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm outline-none transition hover:border-amber-600 focus:border-amber-600;
   }
 
   button {
@@ -70,6 +70,11 @@ button, a, input, select, textarea, summary { -webkit-tap-highlight-color: trans
 button { cursor: pointer; }
 button:disabled { cursor: not-allowed; }
 :focus-visible { outline: 2px solid #b77920; outline-offset: 3px; }
+/* Fields highlight their existing border, including those with page-level ring utilities. */
+:is(input:not([type="checkbox"]):not([type="radio"]), select, textarea):is(:focus, :focus-visible) {
+  outline: none;
+  box-shadow: none;
+}
 input:not([type="checkbox"]):not([type="radio"]), select { min-height: 34px; font-size: 13px; }
 input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; min-height: 0; flex-shrink: 0; accent-color: #b77920; }
 textarea { resize: vertical; }

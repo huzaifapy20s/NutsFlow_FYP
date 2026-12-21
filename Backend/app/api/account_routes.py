@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-from app.services.transaction_service import acquire_commerce_lock
-
 from datetime import date, datetime, time
 from decimal import Decimal
 
 from flask import Blueprint, make_response, request
-from flask_jwt_extended import get_jwt_identity, jwt_required, verify_jwt_in_request
+from flask_jwt_extended import get_jwt, get_jwt_identity, jwt_required, verify_jwt_in_request
+from sqlalchemy.exc import IntegrityError
 
 from app.auth.decorators import role_required
 from app.models import (
@@ -23,10 +22,16 @@ from app.models import (
     Supplier,
     db,
 )
+from app.services.accounting_service import (
+    AccountingService,
+    SYSTEM_ACCOUNT_CODES,
+    strict_money,
+)
+from app.services.listing_service import account_summary, listing_response
+from app.services.transaction_service import acquire_commerce_lock
 from app.utils.api_response import error_response, success_response
-from app.utils.validators import parse_decimal
-from app.services.listing_service import listing_response, account_summary
-from app.utils.pagination import ledger_response
+from app.utils.pagination import ledger_response, paginate_records
+from app.utils.validators import parse_int
 
 account_bp = Blueprint("account_bp", __name__)
 
@@ -45,21 +50,8 @@ def _money(value) -> Decimal:
     return Decimal(str(value)).quantize(Decimal("0.01"))
 
 
-def _clean_text(value) -> str:
-    return str(value or "").strip()
-
-
 def _manual_line_tag(entity_type: str, entity_id: int) -> str:
     return f"manual_gje:{entity_type}:{entity_id}"
-
-
-def _manual_offset_tag(entity_type: str, entity_id: int) -> str:
-    return f"manual_gje_offset:{entity_type}:{entity_id}"
-
-
-def _entry_description(prefix: str, user_description: str | None) -> str:
-    user_description = _clean_text(user_description)
-    return f"{prefix} - {user_description}" if user_description else prefix
 
 
 def _as_sort_datetime(value) -> datetime:
@@ -124,130 +116,35 @@ def _cors_preflight_response():
     return response
 
 
-def _get_chart_account_by_code(account_code: str, label: str) -> ChartOfAccount:
-    account = ChartOfAccount.query.filter_by(account_code=account_code, is_active=True).first()
-    if not account:
-        raise LookupError(f"{label} account is not configured in Chart of Accounts.")
-    return account
-
-
-def _get_manual_offset_account(excluded_account_id: int | None = None) -> ChartOfAccount:
-    # Use an equity account as the balancing side for manual adjustments because
-    # the modal intentionally asks only for debit/credit, amount and description.
-    for account_code in ("3100", "3000"):
-        account = ChartOfAccount.query.filter_by(account_code=account_code, is_active=True).first()
-        if account and account.id != excluded_account_id:
-            return account
-
-    query = ChartOfAccount.query.filter(
-        ChartOfAccount.account_type == ChartAccountType.EQUITY,
-        ChartOfAccount.is_active.is_(True),
-    )
-    if excluded_account_id is not None:
-        query = query.filter(ChartOfAccount.id != excluded_account_id)
-
-    account = query.order_by(ChartOfAccount.account_code.asc()).first()
-    if account:
-        return account
-
-    query = ChartOfAccount.query.filter(ChartOfAccount.is_active.is_(True))
-    if excluded_account_id is not None:
-        query = query.filter(ChartOfAccount.id != excluded_account_id)
-
-    account = query.order_by(ChartOfAccount.account_code.asc()).first()
-    if not account:
-        raise LookupError("A balancing chart account is required before posting a manual journal entry.")
-    return account
-
-
-def _get_default_cash_bank_account() -> FinancialAccount | None:
-    account = (
-        FinancialAccount.query.filter(
-            FinancialAccount.is_active.is_(True),
-            FinancialAccount.account_type.in_([FinancialAccountType.CASH, FinancialAccountType.BANK]),
+def _execute_accounting(action, *args, message: str = "Accounting operation completed.", status: int = 200):
+    try:
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            raise ValueError("Expected a JSON object.")
+        result = action(*args, payload, int(get_jwt_identity()))
+        return success_response(result, message, status)
+    except PermissionError as exc:
+        return error_response(str(exc), 403)
+    except (TypeError, ValueError) as exc:
+        return error_response(str(exc), 400)
+    except LookupError as exc:
+        return error_response(str(exc), 404)
+    except IntegrityError:
+        db.session.rollback()
+        return error_response(
+            "Concurrent or duplicate accounting request. Retry with the same request_key.",
+            409,
         )
-        .order_by(FinancialAccount.id.asc())
-        .first()
-    )
-    if account:
-        return account
-
-    return (
-        FinancialAccount.query.join(ChartOfAccount, FinancialAccount.chart_account_id == ChartOfAccount.id)
-        .filter(
-            FinancialAccount.is_active.is_(True),
-            ChartOfAccount.is_active.is_(True),
-            ChartOfAccount.account_code.in_(["1000", "1010"]),
-        )
-        .order_by(FinancialAccount.id.asc())
-        .first()
-    )
-
-
-def _get_default_cash_bank_chart_account(excluded_account_id: int | None = None) -> ChartOfAccount:
-    financial_account = _get_default_cash_bank_account()
-    if financial_account and financial_account.chart_account_id != excluded_account_id:
-        return financial_account.chart_account
-
-    for account_code in ("1000", "1010"):
-        account = ChartOfAccount.query.filter_by(account_code=account_code, is_active=True).first()
-        if account and account.id != excluded_account_id:
-            return account
-
-    query = ChartOfAccount.query.filter(
-        ChartOfAccount.account_type == ChartAccountType.ASSET,
-        ChartOfAccount.is_active.is_(True),
-    )
-    if excluded_account_id is not None:
-        query = query.filter(ChartOfAccount.id != excluded_account_id)
-
-    account = query.order_by(ChartOfAccount.account_code.asc()).first()
-    if not account:
-        raise LookupError("Cash or bank chart account is not configured.")
-    return account
-
-
-def _create_manual_journal_entry(
-    *,
-    reference_id: int,
-    description: str,
-    created_by_id: int,
-    lines: list[dict],
-) -> JournalEntry:
-    total_debit = sum(_money(line.get("debit_amount")) for line in lines)
-    total_credit = sum(_money(line.get("credit_amount")) for line in lines)
-
-    if total_debit != total_credit:
-        raise ValueError("Journal entry is not balanced. Total debit must equal total credit.")
-
-    journal_entry = JournalEntry(
-        entry_date=date.today(),
-        reference_type=ReferenceType.MANUAL,
-        reference_id=reference_id,
-        description=description,
-        created_by_id=created_by_id,
-    )
-    db.session.add(journal_entry)
-    db.session.flush()
-
-    for line in lines:
-        db.session.add(
-            JournalEntryLine(
-                journal_entry_id=journal_entry.id,
-                account_id=line["account_id"],
-                debit_amount=_money(line.get("debit_amount")),
-                credit_amount=_money(line.get("credit_amount")),
-                line_description=line.get("line_description"),
-            )
-        )
-
-    return journal_entry
+    except Exception:
+        db.session.rollback()
+        return error_response("Accounting operation failed; no changes were saved.", 500)
 
 
 @account_bp.get("/chart-of-accounts")
 @jwt_required()
 def list_chart_of_accounts():
-    if request.args.get("lookup") != "true": return listing_response("chart")
+    if request.args.get("lookup") != "true":
+        return listing_response("chart")
     accounts = ChartOfAccount.query.order_by(ChartOfAccount.account_code.asc()).all()
     return success_response(
         [
@@ -291,7 +188,8 @@ def create_chart_of_account():
 @account_bp.get("/financial-accounts")
 @jwt_required()
 def list_financial_accounts():
-    if request.args.get("lookup") != "true": return listing_response("financial")
+    if request.args.get("lookup") != "true":
+        return listing_response("financial")
     accounts = FinancialAccount.query.order_by(FinancialAccount.account_name.asc()).all()
     return success_response(
         [
@@ -303,7 +201,9 @@ def list_financial_accounts():
                 "account_number": account.account_number,
                 "bank_name": account.bank_name,
                 "opening_balance": str(account.opening_balance),
-                "current_balance": str(account.current_balance),
+                **AccountingService.financial_account_status(account),
+                "opening_journal_id": account.opening_journal_id,
+                "allow_overdraft": account.allow_overdraft,
                 "is_active": account.is_active,
             }
             for account in accounts
@@ -317,28 +217,99 @@ def list_financial_accounts():
 @role_required("admin")
 def create_financial_account():
     try:
+        acquire_commerce_lock()
         payload = request.get_json() or {}
+        account_name = str(payload["account_name"]).strip()
+        if not account_name:
+            raise ValueError("account_name cannot be empty.")
+
+        account_type = FinancialAccountType(str(payload["account_type"]).strip().lower())
+        if payload.get("auto_create_chart_account") and not payload.get("chart_account_id"):
+            if account_type not in (FinancialAccountType.CASH, FinancialAccountType.BANK):
+                raise ValueError("Auto chart creation is supported for Cash and Bank accounts only.")
+            chart_code = AccountingService.next_cash_bank_chart_code(account_type)
+            chart_account = ChartOfAccount(
+                account_code=chart_code,
+                account_name=account_name,
+                account_type=ChartAccountType.ASSET,
+                is_active=True,
+            )
+            db.session.add(chart_account)
+            db.session.flush()
+        else:
+            chart_account_id = parse_int(payload["chart_account_id"], "chart_account_id")
+            chart_account = db.session.get(ChartOfAccount, chart_account_id)
+            if not chart_account or not chart_account.is_active:
+                raise LookupError("Selected chart account was not found or is inactive.")
+            if (
+                chart_account.account_type != ChartAccountType.ASSET
+                or chart_account.account_code in SYSTEM_ACCOUNT_CODES.values()
+            ):
+                raise ValueError(
+                    "Financial account must link to a dedicated active Asset chart account, "
+                    "separate from control, inventory, and profit accounts."
+                )
+
+        opening_balance = strict_money(
+            payload.get("opening_balance", 0), "opening_balance", allow_zero=True
+        )
+        if "current_balance" in payload and payload.get("current_balance") not in (None, ""):
+            requested_current = strict_money(
+                payload["current_balance"], "current_balance", allow_zero=True
+            )
+            if requested_current != opening_balance:
+                raise ValueError("Initial current_balance must match opening_balance.")
+
         account = FinancialAccount(
-            account_name=payload["account_name"].strip(),
-            account_type=payload["account_type"],
-            chart_account_id=payload["chart_account_id"],
+            account_name=account_name,
+            account_type=account_type,
+            chart_account_id=chart_account.id,
             account_number=payload.get("account_number"),
             bank_name=payload.get("bank_name"),
-            opening_balance=parse_decimal(payload.get("opening_balance", 0), "opening_balance"),
-            current_balance=parse_decimal(
-                payload.get("current_balance", payload.get("opening_balance", 0)),
-                "current_balance",
-            ),
+            opening_balance=opening_balance,
+            current_balance=opening_balance,
+            allow_overdraft=bool(payload.get("allow_overdraft", False)),
         )
         db.session.add(account)
+        db.session.flush()
+
+        if opening_balance > _MONEY_ZERO:
+            AccountingService.create_opening_balance_entry(
+                entity_type="financial_account",
+                entity=account,
+                amount=opening_balance,
+                entry_date=date.today(),
+                created_by_id=int(get_jwt_identity()),
+            )
+
         db.session.commit()
-        return success_response({"id": account.id}, "Financial account created successfully.", 201)
+        return success_response(
+            {
+                "id": account.id,
+                "chart_account_id": account.chart_account_id,
+                "chart_account_code": chart_account.account_code,
+                "opening_balance": str(_money(account.opening_balance)),
+                **AccountingService.financial_account_status(account),
+                "opening_journal_id": account.opening_journal_id,
+            },
+            "Financial account created successfully.",
+            201,
+        )
     except KeyError as exc:
         db.session.rollback()
         return error_response(f"Missing required field: {exc.args[0]}", 400)
     except ValueError as exc:
         db.session.rollback()
         return error_response(str(exc), 400)
+    except LookupError as exc:
+        db.session.rollback()
+        return error_response(str(exc), 404)
+    except IntegrityError:
+        db.session.rollback()
+        return error_response(
+            "A financial account with this name or chart account already exists.",
+            409,
+        )
     except Exception:
         db.session.rollback()
         return error_response("Failed to create financial account.", 500)
@@ -346,236 +317,225 @@ def create_financial_account():
 
 @account_bp.route("/general-journal-entry", methods=["POST", "OPTIONS"], strict_slashes=False)
 def create_general_journal_entry():
-    """Post a balanced manual debit/credit entry from any ledger page."""
+    """Post an explicit balanced manual journal entry (no automatic counter-account selection)."""
     if request.method == "OPTIONS":
         return _cors_preflight_response()
 
+    verify_jwt_in_request()
+    if get_jwt().get("role") != "admin":
+        return error_response("Only admins can post journal entries.", 403)
+    return _execute_accounting(
+        AccountingService.post_manual_journal_entry,
+        message="General journal entry saved successfully.",
+        status=201,
+    )
+
+
+@account_bp.post("/transfers")
+@role_required("admin")
+def create_cash_bank_transfer():
+    return _execute_accounting(
+        AccountingService.post_cash_bank_transfer,
+        message="Cash/Bank transfer posted successfully.",
+        status=201,
+    )
+
+
+@account_bp.post("/owner-investment")
+@role_required("admin")
+def create_owner_investment():
+    return _execute_accounting(
+        AccountingService.post_owner_investment,
+        message="Owner investment posted successfully.",
+        status=201,
+    )
+
+
+@account_bp.post("/owner-withdrawal")
+@role_required("admin")
+def create_owner_withdrawal():
+    return _execute_accounting(
+        AccountingService.post_owner_withdrawal,
+        message="Owner withdrawal posted successfully.",
+        status=201,
+    )
+
+
+@account_bp.post("/opening-balances")
+@role_required("admin")
+def create_opening_balance():
+    return _execute_accounting(
+        AccountingService.post_opening_balance,
+        message="Opening balance posted successfully.",
+        status=201,
+    )
+
+
+@account_bp.get("/financial-accounts/<int:account_id>")
+@jwt_required()
+def get_financial_account(account_id: int):
+    account = db.session.get(FinancialAccount, account_id)
+    if not account:
+        return error_response("Financial account not found.", 404)
+    expected, gl_balance, unposted = AccountingService.financial_account_ledger_balance(account)
+    return success_response(
+        {
+            "id": account.id,
+            "account_name": account.account_name,
+            "account_type": account.account_type.value,
+            "chart_account_id": account.chart_account_id,
+            "chart_account_code": account.chart_account.account_code if account.chart_account else None,
+            "chart_account_name": account.chart_account.account_name if account.chart_account else None,
+            "account_number": account.account_number,
+            "bank_name": account.bank_name,
+            "opening_balance": str(_money(account.opening_balance)),
+            **AccountingService.financial_account_status(account),
+            "gl_balance": str(gl_balance),
+            "expected_balance": str(expected),
+            "has_unposted_opening": unposted,
+            "opening_journal_id": account.opening_journal_id,
+            "allow_overdraft": account.allow_overdraft,
+            "is_active": account.is_active,
+        },
+        "Financial account fetched successfully.",
+    )
+
+
+@account_bp.put("/financial-accounts/<int:account_id>")
+@role_required("admin")
+def update_financial_account(account_id: int):
+    return _execute_accounting(
+        AccountingService.update_financial_account,
+        account_id,
+        message="Financial account updated successfully.",
+        status=200,
+    )
+
+
+@account_bp.get("/transactions")
+@jwt_required()
+def list_account_transactions():
     try:
-        # OPTIONS must be open for CORS preflight, but POST still requires JWT.
-        verify_jwt_in_request()
-        acquire_commerce_lock()
-
-        payload = request.get_json() or {}
-        ledger_type = _clean_text(payload.get("ledger_type") or payload.get("entity_type") or "chart").lower()
-        side = _clean_text(payload.get("side") or payload.get("entry_type")).lower()
-
-        if ledger_type not in {"chart", "customer", "supplier"}:
-            return error_response("ledger_type must be chart, customer, or supplier.", 400)
-        if side not in {"debit", "credit"}:
-            return error_response("Please select debit or credit entry.", 400)
-
-        amount = parse_decimal(payload.get("amount"), "amount", allow_zero=False)
-        user_description = _clean_text(payload.get("description"))
-        created_by_id = int(get_jwt_identity())
-        balance_after: Decimal | None = None
-
-        if ledger_type == "customer":
-            customer_id = int(payload.get("entity_id") or payload.get("customer_id") or payload.get("account_id"))
-            customer = Customer.query.get(customer_id)
-            if not customer or not customer.is_active:
-                return error_response("Customer not found or inactive.", 404)
-
-            receivable_account = _get_chart_account_by_code("1100", "Accounts Receivable")
-            entity_tag = _manual_line_tag("customer", customer.id)
-
-            if side == "credit":
-                # Amount received from customer: Dr Cash/Bank, Cr Accounts Receivable.
-                cash_account = _get_default_cash_bank_account()
-                cash_chart_account = (
-                    cash_account.chart_account
-                    if cash_account
-                    else _get_default_cash_bank_chart_account(receivable_account.id)
-                )
-                description = _entry_description("Amount received", user_description)
-                lines = [
-                    {
-                        "account_id": cash_chart_account.id,
-                        "debit_amount": amount,
-                        "credit_amount": _MONEY_ZERO,
-                        "line_description": _manual_offset_tag("customer", customer.id),
-                    },
-                    {
-                        "account_id": receivable_account.id,
-                        "debit_amount": _MONEY_ZERO,
-                        "credit_amount": amount,
-                        "line_description": entity_tag,
-                    },
-                ]
-                if cash_account:
-                    cash_account.current_balance = _money(cash_account.current_balance) + amount
-                customer.opening_balance = _money(customer.opening_balance) - amount
-            else:
-                # Extra receivable / loan given to customer: Dr Accounts Receivable, Cr Equity Adjustment.
-                offset_account = _get_manual_offset_account(receivable_account.id)
-                description = _entry_description("Customer debit adjustment", user_description)
-                lines = [
-                    {
-                        "account_id": receivable_account.id,
-                        "debit_amount": amount,
-                        "credit_amount": _MONEY_ZERO,
-                        "line_description": entity_tag,
-                    },
-                    {
-                        "account_id": offset_account.id,
-                        "debit_amount": _MONEY_ZERO,
-                        "credit_amount": amount,
-                        "line_description": _manual_offset_tag("customer", customer.id),
-                    },
-                ]
-                customer.opening_balance = _money(customer.opening_balance) + amount
-
-            balance_after = _money(customer.opening_balance)
-            journal_entry = _create_manual_journal_entry(
-                reference_id=customer.id,
-                description=description,
-                created_by_id=created_by_id,
-                lines=lines,
-            )
-
-        elif ledger_type == "supplier":
-            supplier_id = int(payload.get("entity_id") or payload.get("supplier_id") or payload.get("account_id"))
-            supplier = Supplier.query.get(supplier_id)
-            if not supplier or not supplier.is_active:
-                return error_response("Supplier not found or inactive.", 404)
-
-            payable_account = _get_chart_account_by_code("2000", "Accounts Payable")
-            entity_tag = _manual_line_tag("supplier", supplier.id)
-
-            if side == "debit":
-                # Payment made to supplier: Dr Accounts Payable, Cr Cash/Bank.
-                cash_account = _get_default_cash_bank_account()
-                cash_chart_account = (
-                    cash_account.chart_account
-                    if cash_account
-                    else _get_default_cash_bank_chart_account(payable_account.id)
-                )
-                description = _entry_description("Payment to supplier", user_description)
-                lines = [
-                    {
-                        "account_id": payable_account.id,
-                        "debit_amount": amount,
-                        "credit_amount": _MONEY_ZERO,
-                        "line_description": entity_tag,
-                    },
-                    {
-                        "account_id": cash_chart_account.id,
-                        "debit_amount": _MONEY_ZERO,
-                        "credit_amount": amount,
-                        "line_description": _manual_offset_tag("supplier", supplier.id),
-                    },
-                ]
-                if cash_account:
-                    # Financial accounts are constrained to non-negative balances in this database.
-                    cash_account.current_balance = max(_MONEY_ZERO, _money(cash_account.current_balance) - amount)
-                supplier.opening_balance = _money(supplier.opening_balance) - amount
-            else:
-                # Extra payable to supplier: Dr Equity Adjustment, Cr Accounts Payable.
-                offset_account = _get_manual_offset_account(payable_account.id)
-                description = _entry_description("Supplier credit adjustment", user_description)
-                lines = [
-                    {
-                        "account_id": offset_account.id,
-                        "debit_amount": amount,
-                        "credit_amount": _MONEY_ZERO,
-                        "line_description": _manual_offset_tag("supplier", supplier.id),
-                    },
-                    {
-                        "account_id": payable_account.id,
-                        "debit_amount": _MONEY_ZERO,
-                        "credit_amount": amount,
-                        "line_description": entity_tag,
-                    },
-                ]
-                supplier.opening_balance = _money(supplier.opening_balance) + amount
-
-            balance_after = _money(supplier.opening_balance)
-            journal_entry = _create_manual_journal_entry(
-                reference_id=supplier.id,
-                description=description,
-                created_by_id=created_by_id,
-                lines=lines,
-            )
-
-        else:
-            account_id = int(payload.get("account_id") or payload.get("entity_id"))
-            account = ChartOfAccount.query.get(account_id)
-            if not account or not account.is_active:
-                return error_response("Chart account not found or inactive.", 404)
-
-            offset_account = _get_manual_offset_account(account.id)
-            description = _entry_description("General journal entry", user_description)
-
-            if side == "debit":
-                lines = [
-                    {
-                        "account_id": account.id,
-                        "debit_amount": amount,
-                        "credit_amount": _MONEY_ZERO,
-                        "line_description": _manual_line_tag("chart", account.id),
-                    },
-                    {
-                        "account_id": offset_account.id,
-                        "debit_amount": _MONEY_ZERO,
-                        "credit_amount": amount,
-                        "line_description": _manual_offset_tag("chart", account.id),
-                    },
-                ]
-            else:
-                lines = [
-                    {
-                        "account_id": offset_account.id,
-                        "debit_amount": amount,
-                        "credit_amount": _MONEY_ZERO,
-                        "line_description": _manual_offset_tag("chart", account.id),
-                    },
-                    {
-                        "account_id": account.id,
-                        "debit_amount": _MONEY_ZERO,
-                        "credit_amount": amount,
-                        "line_description": _manual_line_tag("chart", account.id),
-                    },
-                ]
-
-            financial_account = FinancialAccount.query.filter_by(chart_account_id=account.id, is_active=True).first()
-            if financial_account:
-                if side == "debit":
-                    financial_account.current_balance = _money(financial_account.current_balance) + amount
-                else:
-                    financial_account.current_balance = max(_MONEY_ZERO, _money(financial_account.current_balance) - amount)
-                balance_after = _money(financial_account.current_balance)
-
-            journal_entry = _create_manual_journal_entry(
-                reference_id=account.id,
-                description=description,
-                created_by_id=created_by_id,
-                lines=lines,
-            )
-
-        db.session.commit()
-
+        rows, summary = AccountingService.list_transactions(request.args)
+        page_rows, pagination, _ = paginate_records(rows)
         return success_response(
-            {
-                "id": journal_entry.id,
-                "ledger_type": ledger_type,
-                "side": side,
-                "amount": str(amount),
-                "description": journal_entry.description,
-                "balance_after": str(balance_after) if balance_after is not None else None,
-                "version": "general_journal_entry_v4",
-            },
-            "General journal entry saved successfully.",
-            201,
+            page_rows,
+            "Account transactions fetched successfully.",
+            pagination=pagination,
+            summary=summary,
         )
+    except ValueError as exc:
+        return error_response(str(exc), 400)
 
-    except (TypeError, ValueError) as exc:
-        db.session.rollback()
+
+@account_bp.get("/journal-entries/<int:entry_id>")
+@jwt_required()
+def get_journal_entry_detail(entry_id: int):
+    try:
+        return success_response(
+            AccountingService.get_transaction_detail(entry_id),
+            "Transaction details fetched successfully.",
+        )
+    except LookupError as exc:
+        return error_response(str(exc), 404)
+
+
+@account_bp.post("/journal-entries/<int:entry_id>/reverse")
+@role_required("admin")
+def reverse_journal_entry(entry_id: int):
+    return _execute_accounting(
+        AccountingService.reverse_journal_entry,
+        entry_id,
+        message="Journal entry reversed successfully.",
+        status=201,
+    )
+
+
+@account_bp.get("/reconciliation")
+@role_required("admin")
+def get_ledger_reconciliation():
+    try:
+        report = AccountingService.reconcile_ledger()
+        return success_response(report, "Ledger reconciliation report generated successfully.")
+    except Exception:
+        return error_response("Failed to generate reconciliation report.", 500)
+
+
+@account_bp.get("/periods")
+@jwt_required()
+def list_accounting_periods():
+    periods = AccountingService.list_periods()
+    if request.args.get("lookup") == "true":
+        return success_response(periods, "Accounting periods fetched successfully.")
+    status_filter = (request.args.get("status") or "").strip().lower()
+    term = (request.args.get("search") or request.args.get("q") or "").strip().lower()
+    filtered = []
+    for row in periods:
+        if status_filter == "closed" and not row["is_closed"]:
+            continue
+        if status_filter == "open" and row["is_closed"]:
+            continue
+        if term and term not in f"{row['name']} {row['start_date']} {row['end_date']}".lower():
+            continue
+        filtered.append(row)
+    try:
+        page_rows, pagination, _ = paginate_records(filtered)
+        return success_response(
+            page_rows,
+            "Accounting periods fetched successfully.",
+            pagination=pagination,
+            summary={
+                "records": len(filtered),
+                "closed_count": sum(1 for r in filtered if r["is_closed"]),
+                "open_count": sum(1 for r in filtered if not r["is_closed"]),
+            },
+        )
+    except ValueError as exc:
+        return error_response(str(exc), 400)
+
+
+@account_bp.post("/periods")
+@role_required("admin")
+def create_accounting_period():
+    return _execute_accounting(
+        AccountingService.create_period,
+        message="Accounting period created successfully.",
+        status=201,
+    )
+
+
+@account_bp.post("/periods/<int:period_id>/close")
+@role_required("admin")
+def close_accounting_period(period_id: int):
+    try:
+        payload = request.get_json(silent=True) or {}
+        result = AccountingService.set_period_closed(
+            period_id, True, int(get_jwt_identity()), reason=payload.get("reason")
+        )
+        return success_response(result, "Accounting period closed successfully.")
+    except PermissionError as exc:
+        return error_response(str(exc), 403)
+    except ValueError as exc:
         return error_response(str(exc), 400)
     except LookupError as exc:
-        db.session.rollback()
         return error_response(str(exc), 404)
-    except Exception as exc:
-        db.session.rollback()
-        return error_response(f"Failed to save general journal entry: {str(exc)}", 500)
+
+
+@account_bp.post("/periods/<int:period_id>/reopen")
+@role_required("admin")
+def reopen_accounting_period(period_id: int):
+    try:
+        payload = request.get_json(silent=True) or {}
+        result = AccountingService.set_period_closed(
+            period_id, False, int(get_jwt_identity()), reason=payload.get("reason")
+        )
+        return success_response(result, "Accounting period reopened successfully.")
+    except PermissionError as exc:
+        return error_response(str(exc), 403)
+    except ValueError as exc:
+        return error_response(str(exc), 400)
+    except LookupError as exc:
+        return error_response(str(exc), 404)
 
 
 @account_bp.get("/general-ledger/<int:account_id>")
@@ -583,7 +543,7 @@ def create_general_journal_entry():
 def get_general_ledger(account_id: int):
     """General ledger for a Chart of Account (by chart account id)."""
     try:
-        account = ChartOfAccount.query.get(account_id)
+        account = db.session.get(ChartOfAccount, account_id)
         if not account:
             return error_response("Account not found.", 404)
 
@@ -599,7 +559,12 @@ def get_general_ledger(account_id: int):
             )
             .join(JournalEntry, JournalEntryLine.journal_entry_id == JournalEntry.id)
             .filter(JournalEntryLine.account_id == account_id)
-            .order_by(JournalEntry.entry_date.asc(), JournalEntry.created_at.asc(), JournalEntry.id.asc(), JournalEntryLine.id.asc())
+            .order_by(
+                JournalEntry.entry_date.asc(),
+                JournalEntry.created_at.asc(),
+                JournalEntry.id.asc(),
+                JournalEntryLine.id.asc(),
+            )
             .all()
         )
 
@@ -607,9 +572,9 @@ def get_general_ledger(account_id: int):
         for line, entry_date, created_at, entry_id, description, ref_type, ref_id in ledger_entries:
             _append_ledger_row(
                 ledger_rows,
-                sort_at=_ledger_sort_value(created_at, entry_date),
-                sequence=30 if ref_type == ReferenceType.MANUAL else 20,
-                source_id=entry_id,
+                sort_at=entry_date,
+                sequence=entry_id,
+                source_id=line.id,
                 date_value=entry_date,
                 description=description or f"{ref_type.value} #{ref_id}",
                 reference_type=ref_type.value,
@@ -639,8 +604,15 @@ def get_general_ledger(account_id: int):
                 }
             )
 
+        financial = FinancialAccount.query.filter_by(chart_account_id=account.id).first()
+        posted_opening = db.session.query(db.func.coalesce(db.func.sum(JournalEntryLine.debit_amount - JournalEntryLine.credit_amount), 0)).join(JournalEntry).filter(
+            JournalEntryLine.account_id == account.id, JournalEntry.operation_type == "opening_balance").scalar()
+        reconciliation = AccountingService.financial_account_status(financial) if financial else {}
         return ledger_response(
             {
+                "posted_opening_balance": str(_money(posted_opening)),
+                "recorded_opening_balance": str(_money(financial.opening_balance)) if financial else "0.00",
+                "reconciliation": reconciliation,
                 "account": {
                     "id": account.id,
                     "account_code": account.account_code,
@@ -662,49 +634,84 @@ def get_general_ledger(account_id: int):
 def get_customer_ledger(customer_id: int):
     """Dedicated ledger for a customer."""
     try:
-        from app.models import CustomerPayment
+        from app.models import CustomerPayment, SaleAudit
+        from app.services.payment_service import PaymentService
+        from app.services.return_service import party_return_effects
 
-        customer = Customer.query.get(customer_id)
+        customer = db.session.get(Customer, customer_id)
         if not customer:
             return error_response("Customer not found.", 404)
 
-        from app.models import SaleAudit
         audits = SaleAudit.query.order_by(SaleAudit.id).all()
-        audited_ids = {a.sale_id for a in audits if a.action in ("created","corrected","cancelled")}
-        sales = Sale.query.filter_by(customer_id=customer_id).filter(Sale.sale_status=="completed", ~Sale.id.in_(audited_ids)).order_by(Sale.sale_date.asc(), Sale.id.asc()).all()
-        bill_effects=[]
-        seen=set()
-        def due(snapshot):
-            return _money(snapshot.get("balance_due",0)) if snapshot and snapshot.get("customer_id")==customer_id and snapshot.get("sale_status")=="completed" else _MONEY_ZERO
-        for audit in audits:
-            if audit.action not in ("created","corrected","cancelled"):continue
-            if audit.sale_id not in seen and audit.action != "created" and due(audit.old_values):
-                old=audit.old_values
-                bill_effects.append((audit.sale_id,datetime.fromisoformat(old["sale_date"]),due(old),f"Original bill {old['invoice_number']}"))
-            seen.add(audit.sale_id)
-            delta=due(audit.new_values)-due(audit.old_values)
-            if delta:
-                stamp=datetime.fromisoformat(audit.new_values["sale_date"]) if audit.action=="created" else audit.created_at
-                bill_effects.append((audit.sale_id,stamp,delta,f"Bill {audit.new_values['invoice_number']}: {audit.action}"))
-        from app.services.return_service import party_return_effects
-        bill_effects.extend(party_return_effects("sales", customer_id))
-        payments = CustomerPayment.query.filter_by(customer_id=customer_id).order_by(
-            CustomerPayment.payment_date.asc(), CustomerPayment.id.asc()
-        ).all()
+        audited_ids = {a.sale_id for a in audits if a.action in ("created", "corrected", "cancelled")}
+        sales = (
+            Sale.query.filter_by(customer_id=customer_id)
+            .filter(Sale.sale_status == "completed", ~Sale.id.in_(audited_ids))
+            .order_by(Sale.sale_date.asc(), Sale.id.asc())
+            .all()
+        )
+        bill_effects = []
+        seen = set()
 
-        payment_totals_by_sale: dict[int, Decimal] = {}
-        total_customer_payments = _MONEY_ZERO
-        for payment in payments:
-            amount = _money(payment.amount)
-            total_customer_payments += amount
-            if payment.sale_id:
-                payment_totals_by_sale[payment.sale_id] = payment_totals_by_sale.get(payment.sale_id, _MONEY_ZERO) + amount
+        def due(snapshot):
+            return (
+                _money(snapshot.get("balance_due", 0))
+                if snapshot
+                and snapshot.get("customer_id") == customer_id
+                and snapshot.get("sale_status") == "completed"
+                else _MONEY_ZERO
+            )
+
+        for audit in audits:
+            if audit.action not in ("created", "corrected", "cancelled"):
+                continue
+            if audit.sale_id not in seen and audit.action != "created" and due(audit.old_values):
+                old = audit.old_values
+                bill_effects.append(
+                    (
+                        audit.sale_id,
+                        datetime.fromisoformat(old["sale_date"]),
+                        due(old),
+                        f"Original bill {old['invoice_number']}",
+                    )
+                )
+            seen.add(audit.sale_id)
+            delta = due(audit.new_values) - due(audit.old_values)
+            if delta:
+                stamp = (
+                    datetime.fromisoformat(audit.new_values["sale_date"])
+                    if audit.action == "created"
+                    else audit.created_at
+                )
+                bill_effects.append(
+                    (
+                        audit.sale_id,
+                        stamp,
+                        delta,
+                        f"Bill {audit.new_values['invoice_number']}: {audit.action}",
+                    )
+                )
+        bill_effects.extend(party_return_effects("sales", customer_id))
+
+        payments = (
+            CustomerPayment.query.filter_by(customer_id=customer_id)
+            .order_by(CustomerPayment.payment_date.asc(), CustomerPayment.id.asc())
+            .all()
+        )
+
+        payment_totals_by_sale = PaymentService.linked_amounts("customer", payments)
+        total_customer_payments = sum(
+            (_money(p.amount) for p in payments if not p.cancelled_at), _MONEY_ZERO
+        )
+        adopted_journals = [p.source_journal_id for p in payments if p.source_journal_id]
+        if customer.opening_journal_id:
+            adopted_journals.append(customer.opening_journal_id)
 
         receivable_account = ChartOfAccount.query.filter_by(account_code="1100", is_active=True).first()
         manual_ledger_rows = []
         manual_adjustment_total = _MONEY_ZERO
         if receivable_account:
-            manual_ledger_rows = (
+            manual_query = (
                 db.session.query(
                     JournalEntryLine,
                     JournalEntry.entry_date,
@@ -718,17 +725,14 @@ def get_customer_ledger(customer_id: int):
                     JournalEntryLine.account_id == receivable_account.id,
                     JournalEntryLine.line_description == _manual_line_tag("customer", customer_id),
                 )
-                .order_by(JournalEntry.entry_date.asc(), JournalEntry.created_at.asc(), JournalEntry.id.asc())
-                .all()
             )
+            if adopted_journals:
+                manual_query = manual_query.filter(~JournalEntry.id.in_(adopted_journals))
+            manual_ledger_rows = manual_query.order_by(
+                JournalEntry.entry_date.asc(), JournalEntry.created_at.asc(), JournalEntry.id.asc()
+            ).all()
             for line, _entry_date, _created_at, _description, _entry_id in manual_ledger_rows:
                 manual_adjustment_total += _money(line.debit_amount) - _money(line.credit_amount)
-
-        # opening_balance is used by this app as CURRENT outstanding balance.
-        # Remove manual rows from current balance before reconstructing true opening,
-        # then append manual rows in chronological order so the final running balance
-        # matches the Customers page balance due.
-        derived_opening_balance = _money(customer.opening_balance) - manual_adjustment_total - sum((effect[2] for effect in bill_effects), _MONEY_ZERO)
 
         initial_paid_at_sale_by_id: dict[int, Decimal] = {}
         for sale in sales:
@@ -736,14 +740,26 @@ def get_customer_ledger(customer_id: int):
             initial_paid_at_sale = _money(sale.paid_amount) - linked_payment_total
             if initial_paid_at_sale < _MONEY_ZERO:
                 initial_paid_at_sale = _MONEY_ZERO
-
             initial_paid_at_sale_by_id[sale.id] = initial_paid_at_sale
-            derived_opening_balance = derived_opening_balance - _money(sale.total_amount) + initial_paid_at_sale
 
-        derived_opening_balance += total_customer_payments
+        if customer.opening_journal_id is not None or not customer.legacy_balance_migrated:
+            opening_row_amount = _money(customer.opening_balance)
+        else:
+            opening_row_amount = (
+                _money(customer.current_balance)
+                - manual_adjustment_total
+                - sum((effect[2] for effect in bill_effects), _MONEY_ZERO)
+            )
+            for sale in sales:
+                opening_row_amount = (
+                    opening_row_amount
+                    - _money(sale.total_amount)
+                    + initial_paid_at_sale_by_id[sale.id]
+                )
+            opening_row_amount += total_customer_payments
 
         ledger_entries = []
-        if derived_opening_balance != _MONEY_ZERO:
+        if opening_row_amount != _MONEY_ZERO:
             _append_ledger_row(
                 ledger_entries,
                 sort_at=datetime.min,
@@ -752,9 +768,9 @@ def get_customer_ledger(customer_id: int):
                 date_value=None,
                 description="Opening Balance",
                 reference_type="opening_balance",
-                reference_id=None,
-                debit=derived_opening_balance if derived_opening_balance > _MONEY_ZERO else _MONEY_ZERO,
-                credit=-derived_opening_balance if derived_opening_balance < _MONEY_ZERO else _MONEY_ZERO,
+                reference_id=customer.opening_journal_id,
+                debit=opening_row_amount if opening_row_amount > _MONEY_ZERO else _MONEY_ZERO,
+                credit=-opening_row_amount if opening_row_amount < _MONEY_ZERO else _MONEY_ZERO,
             )
 
         for sale in sales:
@@ -788,9 +804,18 @@ def get_customer_ledger(customer_id: int):
                 )
 
         for sale_id, stamp, delta, description in bill_effects:
-            _append_ledger_row(ledger_entries,sort_at=_ledger_sort_value(stamp,stamp),sequence=10,source_id=sale_id,
-                date_value=stamp,description=description,reference_type="sale",reference_id=sale_id,
-                debit=max(delta,_MONEY_ZERO),credit=max(-delta,_MONEY_ZERO))
+            _append_ledger_row(
+                ledger_entries,
+                sort_at=_ledger_sort_value(stamp, stamp),
+                sequence=10,
+                source_id=sale_id,
+                date_value=stamp,
+                description=description,
+                reference_type="sale",
+                reference_id=sale_id,
+                debit=max(delta, _MONEY_ZERO),
+                credit=max(-delta, _MONEY_ZERO),
+            )
 
         for payment in payments:
             notes_suffix = f" - {payment.notes}" if getattr(payment, "notes", None) else ""
@@ -806,6 +831,20 @@ def get_customer_ledger(customer_id: int):
                 debit=_MONEY_ZERO,
                 credit=_money(payment.amount),
             )
+
+            if payment.cancelled_at:
+                _append_ledger_row(
+                    ledger_entries,
+                    sort_at=payment.cancelled_at,
+                    sequence=21,
+                    source_id=payment.id,
+                    date_value=payment.cancelled_at,
+                    description=f"Payment reversal #{payment.id}: {payment.cancellation_reason}",
+                    reference_type="customer_payment_reversal",
+                    reference_id=payment.id,
+                    debit=_money(payment.amount),
+                    credit=_MONEY_ZERO,
+                )
 
         for line, entry_date, created_at, description, entry_id in manual_ledger_rows:
             _append_ledger_row(
@@ -850,8 +889,10 @@ def get_customer_ledger(customer_id: int):
                     "account_type": "asset",
                     "account_code": f"CUST-{customer.id:04d}",
                     "entity_type": "customer",
-                    "current_balance": str(_money(customer.opening_balance)),
-                    "derived_opening_balance": str(derived_opening_balance),
+                    "opening_balance": str(_money(customer.opening_balance)),
+                    "current_balance": str(_money(customer.current_balance)),
+                    "derived_opening_balance": str(opening_row_amount),
+                    "opening_balance_verified": customer.opening_journal_id is not None,
                 },
                 "ledger_entries": result_entries,
             },
@@ -868,46 +909,67 @@ def get_supplier_ledger(supplier_id: int):
     """Dedicated ledger for a supplier."""
     try:
         from app.models import SupplierPayment
+        from app.services.payment_service import PaymentService
+        from app.services.purchase_history_service import posted_purchase_events
+        from app.services.return_service import party_return_effects
 
-        supplier = Supplier.query.get(supplier_id)
+        supplier = db.session.get(Supplier, supplier_id)
         if not supplier:
             return error_response("Supplier not found.", 404)
 
-        from app.services.purchase_history_service import posted_purchase_events
         audited_ids, events = posted_purchase_events()
-        purchases = Purchase.query.filter_by(supplier_id=supplier_id).filter(
-            Purchase.purchase_status == "completed", ~Purchase.id.in_(audited_ids)).order_by(
-            Purchase.purchase_date.asc(), Purchase.id.asc()
-        ).all()
+        purchases = (
+            Purchase.query.filter_by(supplier_id=supplier_id)
+            .filter(Purchase.purchase_status == "completed", ~Purchase.id.in_(audited_ids))
+            .order_by(Purchase.purchase_date.asc(), Purchase.id.asc())
+            .all()
+        )
         purchase_effects = []
         for event in events:
             values = event["values"]
             if values["supplier_id"] == supplier_id:
                 stamp = datetime.combine(event["date"], datetime.min.time())
-                for name, amount, kind in (("Purchase", event["sign"] * _money(values["total_amount"]), "purchase"),
-                                          ("Payment at purchase", -event["sign"] * _money(values["paid_amount"]), "purchase_payment")):
+                for name, amount, kind in (
+                    ("Purchase", event["sign"] * _money(values["total_amount"]), "purchase"),
+                    (
+                        "Payment at purchase",
+                        -event["sign"] * _money(values["paid_amount"]),
+                        "purchase_payment",
+                    ),
+                ):
                     if amount:
-                        purchase_effects.append((event["purchase_id"], stamp, amount,
-                            f"{name} {values['invoice_number']}: {event['action']}", kind))
-        from app.services.return_service import party_return_effects
-        purchase_effects.extend((*effect,"purchase_return") for effect in party_return_effects("purchases", supplier_id))
-        payments = SupplierPayment.query.filter_by(supplier_id=supplier_id).order_by(
-            SupplierPayment.payment_date.asc(), SupplierPayment.id.asc()
-        ).all()
+                        purchase_effects.append(
+                            (
+                                event["purchase_id"],
+                                stamp,
+                                amount,
+                                f"{name} {values['invoice_number']}: {event['action']}",
+                                kind,
+                            )
+                        )
+        purchase_effects.extend(
+            (*effect, "purchase_return") for effect in party_return_effects("purchases", supplier_id)
+        )
 
-        payment_totals_by_purchase: dict[int, Decimal] = {}
-        total_supplier_payments = _MONEY_ZERO
-        for payment in payments:
-            amount = _money(payment.amount)
-            total_supplier_payments += amount
-            if payment.purchase_id:
-                payment_totals_by_purchase[payment.purchase_id] = payment_totals_by_purchase.get(payment.purchase_id, _MONEY_ZERO) + amount
+        payments = (
+            SupplierPayment.query.filter_by(supplier_id=supplier_id)
+            .order_by(SupplierPayment.payment_date.asc(), SupplierPayment.id.asc())
+            .all()
+        )
+
+        payment_totals_by_purchase = PaymentService.linked_amounts("supplier", payments)
+        total_supplier_payments = sum(
+            (_money(p.amount) for p in payments if not p.cancelled_at), _MONEY_ZERO
+        )
+        adopted_journals = [p.source_journal_id for p in payments if p.source_journal_id]
+        if supplier.opening_journal_id:
+            adopted_journals.append(supplier.opening_journal_id)
 
         payable_account = ChartOfAccount.query.filter_by(account_code="2000", is_active=True).first()
         manual_ledger_rows = []
         manual_adjustment_total = _MONEY_ZERO
         if payable_account:
-            manual_ledger_rows = (
+            manual_query = (
                 db.session.query(
                     JournalEntryLine,
                     JournalEntry.entry_date,
@@ -921,14 +983,14 @@ def get_supplier_ledger(supplier_id: int):
                     JournalEntryLine.account_id == payable_account.id,
                     JournalEntryLine.line_description == _manual_line_tag("supplier", supplier_id),
                 )
-                .order_by(JournalEntry.entry_date.asc(), JournalEntry.created_at.asc(), JournalEntry.id.asc())
-                .all()
             )
+            if adopted_journals:
+                manual_query = manual_query.filter(~JournalEntry.id.in_(adopted_journals))
+            manual_ledger_rows = manual_query.order_by(
+                JournalEntry.entry_date.asc(), JournalEntry.created_at.asc(), JournalEntry.id.asc()
+            ).all()
             for line, _entry_date, _created_at, _description, _entry_id in manual_ledger_rows:
                 manual_adjustment_total += _money(line.credit_amount) - _money(line.debit_amount)
-
-        # opening_balance is used by this app as CURRENT payable.
-        derived_opening_balance = _money(supplier.opening_balance) - manual_adjustment_total - sum((row[2] for row in purchase_effects), _MONEY_ZERO)
 
         initial_paid_at_purchase_by_id: dict[int, Decimal] = {}
         for purchase in purchases:
@@ -936,14 +998,26 @@ def get_supplier_ledger(supplier_id: int):
             initial_paid_at_purchase = _money(purchase.paid_amount) - linked_payment_total
             if initial_paid_at_purchase < _MONEY_ZERO:
                 initial_paid_at_purchase = _MONEY_ZERO
-
             initial_paid_at_purchase_by_id[purchase.id] = initial_paid_at_purchase
-            derived_opening_balance = derived_opening_balance - _money(purchase.total_amount) + initial_paid_at_purchase
 
-        derived_opening_balance += total_supplier_payments
+        if supplier.opening_journal_id is not None or not supplier.legacy_balance_migrated:
+            opening_row_amount = _money(supplier.opening_balance)
+        else:
+            opening_row_amount = (
+                _money(supplier.current_balance)
+                - manual_adjustment_total
+                - sum((row[2] for row in purchase_effects), _MONEY_ZERO)
+            )
+            for purchase in purchases:
+                opening_row_amount = (
+                    opening_row_amount
+                    - _money(purchase.total_amount)
+                    + initial_paid_at_purchase_by_id[purchase.id]
+                )
+            opening_row_amount += total_supplier_payments
 
         ledger_entries = []
-        if derived_opening_balance != _MONEY_ZERO:
+        if opening_row_amount != _MONEY_ZERO:
             _append_ledger_row(
                 ledger_entries,
                 sort_at=datetime.min,
@@ -952,9 +1026,9 @@ def get_supplier_ledger(supplier_id: int):
                 date_value=None,
                 description="Opening Balance",
                 reference_type="opening_balance",
-                reference_id=None,
-                debit=-derived_opening_balance if derived_opening_balance < _MONEY_ZERO else _MONEY_ZERO,
-                credit=derived_opening_balance if derived_opening_balance > _MONEY_ZERO else _MONEY_ZERO,
+                reference_id=supplier.opening_journal_id,
+                debit=-opening_row_amount if opening_row_amount < _MONEY_ZERO else _MONEY_ZERO,
+                credit=opening_row_amount if opening_row_amount > _MONEY_ZERO else _MONEY_ZERO,
             )
 
         for purchase in purchases:
@@ -988,9 +1062,18 @@ def get_supplier_ledger(supplier_id: int):
                 )
 
         for position, (purchase_id, stamp, delta, description, kind) in enumerate(purchase_effects):
-            _append_ledger_row(ledger_entries,sort_at=stamp,sequence=10,source_id=position,
-                date_value=stamp,description=description,reference_type=kind,reference_id=purchase_id,
-                debit=max(-delta,_MONEY_ZERO),credit=max(delta,_MONEY_ZERO))
+            _append_ledger_row(
+                ledger_entries,
+                sort_at=stamp,
+                sequence=10,
+                source_id=position,
+                date_value=stamp,
+                description=description,
+                reference_type=kind,
+                reference_id=purchase_id,
+                debit=max(-delta, _MONEY_ZERO),
+                credit=max(delta, _MONEY_ZERO),
+            )
 
         for payment in payments:
             notes_suffix = f" - {payment.notes}" if getattr(payment, "notes", None) else ""
@@ -1006,6 +1089,20 @@ def get_supplier_ledger(supplier_id: int):
                 debit=_money(payment.amount),
                 credit=_MONEY_ZERO,
             )
+
+            if payment.cancelled_at:
+                _append_ledger_row(
+                    ledger_entries,
+                    sort_at=payment.cancelled_at,
+                    sequence=21,
+                    source_id=payment.id,
+                    date_value=payment.cancelled_at,
+                    description=f"Payment reversal #{payment.id}: {payment.cancellation_reason}",
+                    reference_type="supplier_payment_reversal",
+                    reference_id=payment.id,
+                    debit=_MONEY_ZERO,
+                    credit=_money(payment.amount),
+                )
 
         for line, entry_date, created_at, description, entry_id in manual_ledger_rows:
             _append_ledger_row(
@@ -1050,8 +1147,10 @@ def get_supplier_ledger(supplier_id: int):
                     "account_type": "liability",
                     "account_code": f"SUPP-{supplier.id:04d}",
                     "entity_type": "supplier",
-                    "current_balance": str(_money(supplier.opening_balance)),
-                    "derived_opening_balance": str(derived_opening_balance),
+                    "opening_balance": str(_money(supplier.opening_balance)),
+                    "current_balance": str(_money(supplier.current_balance)),
+                    "derived_opening_balance": str(opening_row_amount),
+                    "opening_balance_verified": supplier.opening_journal_id is not None,
                 },
                 "ledger_entries": result_entries,
             },

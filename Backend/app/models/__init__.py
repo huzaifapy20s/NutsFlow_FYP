@@ -82,3 +82,5 @@ __all__ = [
 ]
 from app.models.price_change import PriceChange
 from app.models.return_document import ReturnDocument
+from app.models.payment_allocation import PaymentAllocation, PaymentCommand
+from app.models.accounting import AccountingPeriod, AccountingCommand

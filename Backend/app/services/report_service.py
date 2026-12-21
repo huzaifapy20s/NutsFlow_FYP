@@ -5,7 +5,22 @@ from app.services.uom_service import money
 from sqlalchemy import extract, func, cast
 from app.models.base import MONEY_PRECISION
 
-from app.models import JournalEntry, JournalEntryLine, ChartOfAccount, ReferenceType, Expense, Item, ParentProduct, Purchase, Sale, SaleItem, db
+from app.models import (
+    ChartAccountType,
+    ChartOfAccount,
+    Customer,
+    Expense,
+    Item,
+    JournalEntry,
+    JournalEntryLine,
+    ParentProduct,
+    Purchase,
+    ReferenceType,
+    Sale,
+    SaleItem,
+    Supplier,
+    db,
+)
 from app.services.catalog_service import metadata
 from app.services.product_report_service import ProductReportService, matches
 
@@ -13,6 +28,7 @@ from app.services.product_report_service import ProductReportService, matches
 class ReportService:
     @staticmethod
     def get_dashboard_summary() -> dict:
+        from app.services.accounting_service import AccountingService
         today = date.today()
 
         daily = ProductReportService.period_sales("daily", {})
@@ -20,12 +36,12 @@ class ReportService:
         month_sales = sum((Decimal(r["total_sales"]) for r in daily if r["period"].startswith(today.strftime("%Y-%m"))),Decimal("0"))
         year_sales = sum((Decimal(r["total_sales"]) for r in daily if r["period"].startswith(str(today.year))),Decimal("0"))
 
-        total_receivables = db.session.query(func.coalesce(func.sum(Sale.balance_due), 0)).filter(
-            Sale.sale_status == "completed"
+        total_receivables = db.session.query(func.coalesce(func.sum(Customer.current_balance), 0)).filter(
+            Customer.is_active.is_(True)
         ).scalar()
 
-        total_payables = db.session.query(func.coalesce(func.sum(Purchase.balance_due), 0)).filter(
-            Purchase.purchase_status == "completed"
+        total_payables = db.session.query(func.coalesce(func.sum(Supplier.current_balance), 0)).filter(
+            Supplier.is_active.is_(True)
         ).scalar()
 
         low_stock_count = len(ReportService.get_low_stock_items())
@@ -40,6 +56,7 @@ class ReportService:
 
         return {
             **profit,
+            **AccountingService.cash_bank_totals(),
             "today_sales": str(today_sales),
             "month_sales": str(month_sales),
             "year_sales": str(year_sales),
@@ -134,36 +151,6 @@ class ReportService:
 
     @staticmethod
     def get_profit_loss_report(date_from=None, date_to=None) -> dict:
-        def journal_sum(code, revenue=False):
-            amount = JournalEntryLine.credit_amount-JournalEntryLine.debit_amount if revenue else JournalEntryLine.debit_amount-JournalEntryLine.credit_amount
-            return db.session.query(func.coalesce(func.sum(amount),0)).join(JournalEntry,JournalEntry.id==JournalEntryLine.journal_entry_id).join(ChartOfAccount,ChartOfAccount.id==JournalEntryLine.account_id).filter(JournalEntry.reference_type.in_((ReferenceType.SALE,ReferenceType.PURCHASE)) if code=="5000" else JournalEntry.reference_type==ReferenceType.SALE,ChartOfAccount.account_code==code)
-        sales = journal_sum("4000",True)
-        cogs = journal_sum("5000")
-        legacy_sales = db.session.query(func.coalesce(func.sum(Sale.total_amount),0)).filter(Sale.sale_status=="completed",~Sale.journal_entries.any())
-        legacy_cogs = db.session.query(cast(func.coalesce(func.sum(func.round(SaleItem.quantity*SaleItem.unit_cost_snapshot,2)),0),MONEY_PRECISION)).join(Sale,Sale.id==SaleItem.sale_id).filter(Sale.sale_status=="completed",~Sale.journal_entries.any())
-        # Journal dates preserve expense corrections across accounting periods.
-        expenses = db.session.query(func.coalesce(func.sum(JournalEntryLine.debit_amount - JournalEntryLine.credit_amount), 0)).join(JournalEntry, JournalEntry.id == JournalEntryLine.journal_entry_id).join(ChartOfAccount, ChartOfAccount.id == JournalEntryLine.account_id).filter(JournalEntry.reference_type == ReferenceType.EXPENSE, ChartOfAccount.account_type == "expense")
-        legacy_expenses = db.session.query(func.coalesce(func.sum(Expense.amount), 0)).filter(~Expense.journal_entries.any(), Expense.status == "posted")
-        for boundary, lower in ((date_from, True), (date_to, False)):
-            if boundary is not None:
-                sale_day = func.date(Sale.sale_date)
-                sales = sales.filter(JournalEntry.entry_date >= boundary if lower else JournalEntry.entry_date <= boundary)
-                legacy_sales = legacy_sales.filter(sale_day >= boundary if lower else sale_day <= boundary)
-                cogs = cogs.filter(JournalEntry.entry_date >= boundary if lower else JournalEntry.entry_date <= boundary)
-                legacy_cogs = legacy_cogs.filter(sale_day >= boundary if lower else sale_day <= boundary)
-                expenses = expenses.filter(JournalEntry.entry_date >= boundary if lower else JournalEntry.entry_date <= boundary)
-                legacy_expenses = legacy_expenses.filter(Expense.expense_date >= boundary if lower else Expense.expense_date <= boundary)
-        total_revenue = sales.scalar()+legacy_sales.scalar()
-        total_cogs = cogs.scalar()+legacy_cogs.scalar()
-        total_expenses = expenses.scalar() + legacy_expenses.scalar()
+        from app.services.financial_report_service import FinancialReportService
 
-        gross_profit = total_revenue - total_cogs
-        net_profit = gross_profit - total_expenses
-
-        return {
-            "total_revenue": str(total_revenue),
-            "total_cogs": str(total_cogs),
-            "gross_profit": str(gross_profit),
-            "total_expenses": str(total_expenses),
-            "net_profit": str(net_profit),
-        }
+        return FinancialReportService.profit_and_loss(date_from, date_to)

@@ -7,6 +7,7 @@ import { convertQuantity, convertRate, pricingEstimate } from "../utils/uom";
 import { formatInputDecimal, formatRate } from "../utils/formatters";
 import { averageCostDisplay } from "../utils/presentation";
 import CatalogRecordEditor from "./CatalogRecordEditor";
+import ModalFrame from "./common/ModalFrame";
 import useServerList from "../hooks/useServerList";
 import Pagination from "./common/Pagination";
 import ListFeedback from "./common/ListFeedback";
@@ -73,7 +74,15 @@ export default function VariantForm({ item, allowOpeningStock = true, onSaved, o
   const options = (records, selected) => records.filter(row => row.is_active || row.id === Number(selected));
   const quickSaved = record => {
     const field = { categories: "category_id", products: "parent_product_id", varieties: "variety_id", grades: "grade_id" }[quick];
-    change(field, String(record.id)); setQuick(null);
+    if (quick === "products") {
+      setDraft(current => ({ ...current, category_id: String(record.category_id), parent_product_id: String(record.id), variety_id: "" }));
+      setPreview(null);
+    } else if (quick === "varieties") {
+      const parent = catalog.products.find(row => row.id === Number(record.parent_product_id));
+      setDraft(current => ({ ...current, ...(parent ? { category_id: String(parent.category_id) } : {}), parent_product_id: String(record.parent_product_id), variety_id: String(record.id) }));
+      setPreview(null);
+    } else change(field, String(record.id));
+    setQuick(null);
   };
   const submit = async event => {
     event.preventDefault();
@@ -126,7 +135,11 @@ export default function VariantForm({ item, allowOpeningStock = true, onSaved, o
     {previewError && <p className="text-sm text-rose-700">{previewError}</p>}
     {duplicate && <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800"><p>Equivalent variant: <strong>{duplicate.item_name}</strong> ({duplicate.sku}){!duplicate.is_active && " — inactive; reactivate it in inventory."}</p>
       {duplicate.is_active && <button type="button" className="mt-2 font-semibold underline" onClick={selectExisting}>Use existing variant</button>}</div>}
-    {quick && <CatalogRecordEditor key={quick} kind={quick} record={{ category_id: draft.category_id, parent_product_id: draft.parent_product_id }} onSaved={quickSaved} onCancel={() => setQuick(null)} />}
+    {quick && <ModalFrame label={`New ${({ categories: "category", products: "parent product", varieties: "variety", grades: "quality / grade" })[quick]}`} onClose={() => setQuick(null)}>
+      <div className="w-full rounded-xl border border-slate-200 bg-white p-3 shadow-xl" style={{ maxWidth: "min(480px, calc(100vw - 24px))" }}>
+        <CatalogRecordEditor key={quick} kind={quick} record={{ category_id: draft.category_id, parent_product_id: draft.parent_product_id }} onSaved={quickSaved} onCancel={() => setQuick(null)} />
+      </div>
+    </ModalFrame>}
     <details className="rounded-xl border border-slate-200 p-3"><summary className="cursor-pointer text-xs font-semibold text-slate-600">Optional distinguishing attributes</summary><div className="mt-3 grid gap-3 sm:grid-cols-2">
       {[['origin', 'Origin'], ['size', 'Size'], ['processing', 'Processing'], ['form', 'Form']].map(([name, label]) => <label key={name} className="text-xs text-slate-500">{label}<input value={draft[name] || ""} maxLength={80} onChange={event => change(name, event.target.value)} /></label>)}
       <label className="text-xs text-slate-500 sm:col-span-2">Description<textarea rows={2} value={draft.description || ""} onChange={event => change("description", event.target.value)} /></label></div></details>

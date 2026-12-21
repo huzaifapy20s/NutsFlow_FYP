@@ -134,7 +134,6 @@ export default function SupplierPage() {
         dispatch(fetchSupplierAccounts());
         setIsSupplierModalOpen(false);
         setErrors({});
-        alert("Supplier updated successfully.");
       }
     } else {
       const resultAction = await dispatch(createSupplier());
@@ -143,7 +142,6 @@ export default function SupplierPage() {
         dispatch(fetchSupplierAccounts());
         setIsSupplierModalOpen(false);
         setErrors({});
-        alert("Supplier created successfully.");
       }
     }
   };
@@ -292,7 +290,8 @@ export default function SupplierPage() {
               </thead>
               <tbody className="divide-y divide-slate-100 bg-white">
                 {filteredSuppliers.map((supplier, index) => {
-                  const hasPayable = Number(supplier.opening_balance || 0) > 0;
+                  const currentPayable = supplier.current_balance ?? supplier.opening_balance;
+                  const hasPayable = Number(currentPayable || 0) > 0;
 
                   return (
                     <tr key={supplier.id || index} className="group transition hover:bg-[#ffcf83]/[0.08]">
@@ -343,7 +342,7 @@ export default function SupplierPage() {
                         <div
                           className="balance-cell"
                         >
-                          <span className="font-semibold tabular-nums">{formatCurrency(supplier.opening_balance)}</span>
+                          <span className="font-semibold tabular-nums">{formatCurrency(currentPayable)}</span>
                           <span className="mt-0.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">
                             {hasPayable ? "Payable" : "Clear"}
                           </span>
@@ -567,7 +566,7 @@ export default function SupplierPage() {
               <DetailBlock label="Phone" value={selectedSupplier.phone || "-"} />
               <DetailBlock label="Email" value={selectedSupplier.email || "-"} />
               <DetailBlock label="Opening Balance" value={formatCurrency(selectedSupplier.opening_balance)} />
-              <DetailBlock label="Payable Due" value={formatCurrency(selectedSupplier.opening_balance)} />
+              <DetailBlock label="Payable Due" value={formatCurrency(selectedSupplier.current_balance ?? selectedSupplier.opening_balance)} />
               <DetailBlock label="Address" value={selectedSupplier.address || "-"} wide />
             </div>
           </div>

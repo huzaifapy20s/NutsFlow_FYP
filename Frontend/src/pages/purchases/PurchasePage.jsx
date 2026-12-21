@@ -1,3 +1,4 @@
+import PaymentModal from "../../components/PaymentModal";
 import ReturnModal from "../../components/ReturnModal";
 import { PurchaseHistory, PurchaseCancelModal } from "../../components/PurchaseSafety";
 import { printPurchaseInvoice } from "../../utils/purchaseInvoice";
@@ -46,7 +47,7 @@ import {
 import { fetchSuppliers } from "../../features/suppliers/suppliersSlice";
 import { fetchItems } from "../../features/items/itemsSlice";
 import { fetchChartOfAccounts, fetchFinancialAccounts, fetchSupplierAccounts } from "../../features/accounts/accountsSlice";
-import { formatCurrency, formatDate, formatRate, formatInputDecimal, formatDecimal } from "../../utils/formatters";
+import { paymentStatusLabel, formatCurrency, formatDate, formatRate, formatInputDecimal, formatDecimal } from "../../utils/formatters";
 
 const salePriceInput = value => value == null || value === "" ? "" : Number(formatDecimal(value)).toFixed(2);
 
@@ -64,7 +65,7 @@ function DetailBlock({ label, value, wide = false }) {
   );
 }
 
-function PurchaseStatus({ due }) {
+function PurchaseStatus({ due, status }) {
   const balanceDue = Number(due || 0);
   const isDue = balanceDue > 0;
 
@@ -75,14 +76,16 @@ function PurchaseStatus({ due }) {
       }`}
     >
       <span className={`h-1.5 w-1.5 rounded-full ${isDue ? "bg-amber-500" : "bg-emerald-500"}`} />
-      {isDue ? "Due" : "Paid"}
+      {paymentStatusLabel(status || (isDue ? "unpaid" : "paid"))}
     </span>
   );
 }
 
 export default function PurchasePage() {
   const dispatch = useDispatch();
+  const paymentAdmin = useSelector(state => state.auth.user?.role) === "admin";
   const [returnId,setReturnId]=useState(null);
+  const [paymentTarget, setPaymentTarget] = useState(null);
   const { draft, submitting, error } = useSelector((state) => state.purchases);
   const { list: suppliers } = useSelector((state) => state.suppliers);
   const { list: items } = useSelector((state) => state.items);
@@ -189,7 +192,7 @@ export default function PurchasePage() {
     if (totalsError) { setPaymentError(totalsError); return; }
     const invalid = purchaseLines.map(purchaseCalculation).find(line => line.error);
     if (invalid) { setPaymentError(invalid.error); return; }
-    const payload = { ...draft, purchase_items: purchaseLines.map(row => ({
+    const payload = { ...draft, due_date: draft.due_date || null, purchase_items: purchaseLines.map(row => ({
       item_id: row.item_id, quantity: row.quantity, selected_unit: row.selected_unit,
       pricing_unit: row.pricing_unit, unit_cost: row.unit_cost,
       ...(row.sale_price != null ? { sale_price: row.sale_price, expected_sale_price: row.expected_sale_price } : {}),
@@ -303,6 +306,7 @@ export default function PurchasePage() {
 
   return (
     <div className="space-y-6">
+      {paymentTarget&&<PaymentModal kind="supplier" partyId={paymentTarget.supplier_id} invoiceId={paymentTarget.id} onClose={()=>setPaymentTarget(null)} onSaved={()=>listing.reload()}/>}
       {returnId&&<ReturnModal kind="purchases" invoiceId={returnId} onClose={()=>setReturnId(null)} onSaved={()=>listing.reload()}/>}
       {cancelPurchaseId && <PurchaseCancelModal purchaseId={cancelPurchaseId} onClose={()=>setCancelPurchaseId(null)} onSaved={refreshPurchaseData}/>}
       <CompactPageHeader title="Purchases" subtitle="Supplier invoices and payments" />
@@ -374,7 +378,7 @@ export default function PurchasePage() {
                           {purchase.invoice_number || `INV-${purchase.id}`}
                         </button>
                         <div className="mt-1 flex items-center gap-2">
-                          <span className="text-[10px] text-slate-500">{purchase.purchase_status === "cancelled" ? "Cancelled" : purchase.return_status && purchase.return_status!=="completed" ? purchase.return_status.replaceAll("_"," ") : "Completed"}</span><PurchaseStatus due={purchase.balance_due} />
+                          <span className="text-[10px] text-slate-500">{purchase.purchase_status === "cancelled" ? "Cancelled" : purchase.return_status && purchase.return_status!=="completed" ? purchase.return_status.replaceAll("_"," ") : "Completed"}</span><PurchaseStatus due={purchase.balance_due} status={purchase.payment_status} />{purchase.purchase_status !== "cancelled" && (purchase.paid_in_installments || purchase.paid_later) && <span className="status-badge">{purchase.paid_in_installments ? "Paid in installments" : "Paid later"}</span>}
                         </div>
                       </td>
                       <td className="px-5 py-4 align-middle">
@@ -401,8 +405,13 @@ export default function PurchasePage() {
                         >
                           <span className="font-semibold tabular-nums">{formatCurrency(purchase.balance_due)}</span>
                           <span className="mt-0.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">
-                            {hasDue ? "Due" : "Clear"}
+                            {hasDue ? (purchase.is_overdue ? `Overdue ${purchase.overdue_days}d` : "Due") : "Clear"}
                           </span>
+                          {purchase.due_date && (
+                            <span className={`mt-0.5 text-[10px] font-medium ${purchase.is_overdue ? "text-rose-700" : "text-slate-500"}`}>
+                              Due {formatDate(purchase.due_date)}
+                            </span>
+                          )}
                         </div>
                       </td>
                       <td className="px-5 py-4 text-right align-middle">
@@ -431,6 +440,7 @@ export default function PurchasePage() {
                                 </button>
                               </div>
                               <div className="flex flex-col gap-1 p-2">
+                                  {paymentAdmin && purchase.supplier_id && <button type="button" className="secondary-btn" onClick={()=>{setPaymentTarget(purchase);setActiveActionPurchase(null);}}>Make Payment / History</button>}
                                 <button
                                   type="button"
                                   className="flex items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium text-slate-700 transition hover:bg-slate-100"
@@ -680,6 +690,18 @@ export default function PurchasePage() {
                   {paymentError ? <p role="alert" className="mt-2 text-sm text-red-600">{paymentError}</p> : null}
 
                 </div>
+                  {(draftBalanceDue > 0 || Boolean(draft.due_date)) && (
+                    <div>
+                      <label className="label" htmlFor="purchase-due-date">Due Date (optional)</label>
+                      <input
+                        id="purchase-due-date"
+                        type="date"
+                        min={draft.purchase_date ? String(draft.purchase_date).slice(0, 10) : new Date().toLocaleDateString("en-CA")}
+                        value={draft.due_date || ""}
+                        onChange={(e) => dispatch(setPurchaseField({ field: "due_date", value: e.target.value }))}
+                      />
+                    </div>
+                  )}
                   {editingId && <div>
                     <label className="label" htmlFor="purchase-correction-reason">Correction reason</label>
                     <input id="purchase-correction-reason" required value={draft.reason || ""} onChange={event=>dispatch(setPurchaseField({field:"reason",value:event.target.value}))}/>
@@ -735,7 +757,15 @@ export default function PurchasePage() {
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 <DetailBlock label="Purchase ID" value={selectedPurchase.id || "-"} />
                 <DetailBlock label="Purchase Date" value={formatDate(selectedPurchase.purchase_date)} />
-                <DetailBlock label="Payment Status" value={selectedPurchase.payment_status || "-"} />
+                <DetailBlock
+                  label="Due Date"
+                  value={
+                    selectedPurchase.due_date
+                      ? `${formatDate(selectedPurchase.due_date)}${selectedPurchase.is_overdue ? ` (Overdue ${selectedPurchase.overdue_days}d)` : ""}`
+                      : "Not set"
+                  }
+                />
+                <DetailBlock label="Payment Status" value={paymentStatusLabel(selectedPurchase.payment_status)} />
                 <DetailBlock label="Paid Amount" value={formatCurrency(selectedPurchase.paid_amount)} />
                 <DetailBlock label="Balance Due" value={formatCurrency(selectedPurchase.balance_due)} />
                 <DetailBlock label="Subtotal" value={formatCurrency(selectedPurchase.subtotal)} />

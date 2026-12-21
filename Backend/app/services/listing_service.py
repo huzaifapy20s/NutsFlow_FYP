@@ -10,13 +10,14 @@ from sqlalchemy import String, and_, case, cast, func, or_
 from sqlalchemy.orm import joinedload, selectinload
 
 from app.models import (db, Item, Category, ParentProduct, ProductVariety, QualityGrade, SkuIdentifier,
-                        Customer, Supplier, Sale, Purchase, Expense, ChartOfAccount, FinancialAccount, StockMovement)
+                        Customer, Supplier, Sale, Purchase, Expense, ChartOfAccount, FinancialAccount,
+                        FinancialAccountType, StockMovement, CustomerPayment, SupplierPayment, PaymentAllocation)
 from app.auth.decorators import can_view_costs
 from app.services.catalog_service import CatalogService, MODELS
 from app.services.uom_service import money
 from app.utils.api_response import error_response, success_response
 from app.utils.pagination import query_response, search_query
-from app.utils.validators import parse_date_value, parse_int
+from app.utils.validators import overdue_info, parse_date_value, parse_int
 
 
 def scalar(query, expression):
@@ -110,8 +111,10 @@ def invoice_listing(model):
     summary["paid_amount"] = str(money(Decimal(summary["paid_amount"])-returned[1]))
     def serialize(row):
         from app.services.return_service import ReturnService
+        from app.services.payment_service import PaymentService
         party = row.customer if sale else row.supplier
-        return {"return_status":ReturnService.status("sales" if sale else "purchases",row),"id": row.id, "invoice_number": row.invoice_number, "sale_date" if sale else "purchase_date": getattr(row, "sale_date" if sale else "purchase_date").isoformat(),
+        return {**PaymentService.invoice_summary("customer" if sale else "supplier", row.id), "return_status":ReturnService.status("sales" if sale else "purchases",row),"id": row.id, "invoice_number": row.invoice_number, "sale_date" if sale else "purchase_date": getattr(row, "sale_date" if sale else "purchase_date").isoformat(),
+            **overdue_info(row.due_date, row.balance_due, is_completed=(row.sale_status.value == "completed" if sale else row.purchase_status.value == "completed")),
             "customer_name" if sale else "supplier_name": getattr(party, label) if party else "Walk-in Customer",
             **{key: str(getattr(row, key)) for key in ("total_amount", "paid_amount", "balance_due")}, "payment_status": row.payment_status.value,
             **({"sale_status": row.sale_status.value} if sale else {"purchase_status": row.purchase_status.value})}
@@ -120,6 +123,7 @@ def invoice_listing(model):
 
 
 def _listing(resource):
+    from app.services.accounting_service import AccountingService
     if resource in ("items", "stock"):
         from app.api.item_routes import serialize_item
         query = item_query()
@@ -132,16 +136,18 @@ def _listing(resource):
     if resource in ("customers", "suppliers"):
         model = Customer if resource == "customers" else Supplier
         name = model.full_name if model is Customer else model.supplier_name
-        fields = [model.id, name, model.phone, model.email, model.address, model.opening_balance]
+        fields = [model.id, name, model.phone, model.email, model.address, model.opening_balance, model.current_balance]
         if model is Supplier: fields.append(model.contact_person)
         query = search_query(model.query.filter_by(is_active=True), fields)
-        if request.args.get("balance_status") == "due": query = query.filter(model.opening_balance > 0)
-        elif request.args.get("balance_status") == "clear": query = query.filter(model.opening_balance <= 0)
-        summary = {"records": query.count(), "balance": total(query, model.opening_balance), "with_balance": query.filter(model.opening_balance > 0).count(), "with_email": query.filter(model.email.isnot(None), model.email != "").count()}
+        if request.args.get("balance_status") == "due": query = query.filter(model.current_balance > 0)
+        elif request.args.get("balance_status") == "clear": query = query.filter(model.current_balance <= 0)
+        advances = _party_advance_map("customer" if model is Customer else "supplier")
+        summary = {"records": query.count(), "balance": total(query, model.current_balance), "with_balance": query.filter(model.current_balance > 0).count(), "with_email": query.filter(model.email.isnot(None), model.email != "").count(),
+                   "advance_balance": str(money(sum((advances.get(row_id, Decimal("0.00")) for (row_id,) in query.order_by(None).with_entities(model.id).all()), Decimal("0.00"))))}
         def serialize(row):
             keys = ("id", "phone", "email", "address", "is_active", "full_name") if model is Customer else ("id", "phone", "email", "address", "is_active", "supplier_name", "contact_person")
-            return {**{key: getattr(row, key) for key in keys}, "opening_balance": str(row.opening_balance)}
-        return query_response(query, serialize, summary=summary, sorts={"id": model.id, "name": name, "balance": model.opening_balance})
+            return {**{key: getattr(row, key) for key in keys}, "opening_balance": str(row.opening_balance), "current_balance": str(row.current_balance), "advance_balance": str(money(advances.get(row.id, Decimal("0.00"))))}
+        return query_response(query, serialize, summary=summary, sorts={"id": model.id, "name": name, "balance": model.current_balance})
     if resource in ("sales", "purchases"): return invoice_listing(Sale if resource == "sales" else Purchase)
     if resource == "expenses":
         query = dated(search_query(Expense.query, [Expense.id, Expense.description, Expense.reference_number, Expense.expense_date, Expense.amount]), Expense.expense_date)
@@ -176,10 +182,10 @@ def _listing(resource):
         query = search_query(model.query, fields)
         if request.args.get("account_type"): query = query.filter(func.lower(cast(model.account_type, String)) == request.args["account_type"].lower())
         def serialize(row):
-            keys = ("id", "account_code", "account_name", "parent_account_id", "is_active") if resource == "chart" else ("id", "account_name", "chart_account_id", "account_number", "bank_name", "is_active")
+            keys = ("id", "account_code", "account_name", "parent_account_id", "is_active") if resource == "chart" else ("id", "account_name", "chart_account_id", "account_number", "bank_name", "opening_journal_id", "allow_overdraft", "is_active")
             return {**{key: getattr(row, key) for key in keys}, "account_type": row.account_type.value,
-                    **({key: str(getattr(row, key)) for key in ("opening_balance", "current_balance")} if resource == "financial" else {})}
-        return query_response(query, serialize, summary={"records": query.count(), **({"current_balance": total(query, model.current_balance)} if resource == "financial" else {})}, sorts={"id": model.id, "name": model.account_name, "type": model.account_type})
+                    **({"opening_balance": str(row.opening_balance), **AccountingService.financial_account_status(row)} if resource == "financial" else {})}
+        return query_response(query, serialize, summary={"records": query.count(), **({"current_balance": str(sum((AccountingService.chart_account_net_balance(row.chart_account_id) for row in query.all()), Decimal("0")))} if resource == "financial" else {})}, sorts={"id": model.id, "name": model.account_name, "type": model.account_type})
     raise ValueError("Unknown listing resource.")
 
 
@@ -190,6 +196,65 @@ def listing_response(resource):
         return error_response(str(exc), 400)
 
 
+def _party_advance_map(kind):
+    payment_model = CustomerPayment if kind == "customer" else SupplierPayment
+    party_col = payment_model.customer_id if kind == "customer" else payment_model.supplier_id
+    invoice_col = "sale_id" if kind == "customer" else "purchase_id"
+    alloc_fk = PaymentAllocation.customer_payment_id if kind == "customer" else PaymentAllocation.supplier_payment_id
+
+    alloc_totals = dict(
+        db.session.query(alloc_fk, func.coalesce(func.sum(PaymentAllocation.amount), 0))
+        .filter(alloc_fk.isnot(None))
+        .group_by(alloc_fk)
+        .all()
+    )
+    advances = {}
+    for payment in payment_model.query.filter(payment_model.cancelled_at.is_(None)).all():
+        used = money(alloc_totals.get(payment.id, Decimal("0.00")))
+        if payment.source_journal_id is None and getattr(payment, invoice_col):
+            used = money(payment.amount)
+        unallocated = money(money(payment.amount) - used)
+        if unallocated > Decimal("0.00"):
+            pid = getattr(payment, party_col.key)
+            advances[pid] = money(advances.get(pid, Decimal("0.00")) + unallocated)
+    return advances
+
+
 def account_summary():
-    return {"chart_count": ChartOfAccount.query.count(), "financial_count": FinancialAccount.query.count(), "customer_count": Customer.query.filter_by(is_active=True).count(), "supplier_count": Supplier.query.filter_by(is_active=True).count(),
-            "financial_balance": total(FinancialAccount.query, FinancialAccount.current_balance), "receivables": total(Customer.query.filter_by(is_active=True), Customer.opening_balance), "payables": total(Supplier.query.filter_by(is_active=True), Supplier.opening_balance)}
+    from app.services.accounting_service import AccountingService
+    cash_bank = AccountingService.cash_bank_totals()
+    active_cash = FinancialAccount.query.filter(
+        FinancialAccount.is_active.is_(True),
+        FinancialAccount.account_type == FinancialAccountType.CASH,
+    )
+    active_bank = FinancialAccount.query.filter(
+        FinancialAccount.is_active.is_(True),
+        FinancialAccount.account_type == FinancialAccountType.BANK,
+    )
+    active_customers = Customer.query.filter_by(is_active=True)
+    active_suppliers = Supplier.query.filter_by(is_active=True)
+    active_customer_ids = {row_id for (row_id,) in active_customers.with_entities(Customer.id).all()}
+    active_supplier_ids = {row_id for (row_id,) in active_suppliers.with_entities(Supplier.id).all()}
+    customer_advances = sum(
+        (amount for pid, amount in _party_advance_map("customer").items() if pid in active_customer_ids),
+        Decimal("0.00"),
+    )
+    supplier_advances = sum(
+        (amount for pid, amount in _party_advance_map("supplier").items() if pid in active_supplier_ids),
+        Decimal("0.00"),
+    )
+    return {
+        "chart_count": ChartOfAccount.query.count(),
+        "financial_count": FinancialAccount.query.count(),
+        "cash_count": active_cash.count(),
+        "bank_count": active_bank.count(),
+        "customer_count": active_customers.count(),
+        "supplier_count": active_suppliers.count(),
+        "cash_balance": cash_bank["cash_balance"],
+        "bank_balance": cash_bank["bank_balance"],
+        "financial_balance": cash_bank["financial_balance"],
+        "receivables": total(active_customers, Customer.current_balance),
+        "payables": total(active_suppliers, Supplier.current_balance),
+        "customer_advances": str(money(customer_advances)),
+        "supplier_advances": str(money(supplier_advances)),
+    }

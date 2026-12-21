@@ -4,7 +4,7 @@ from decimal import Decimal as D
 from unittest.mock import patch
 
 from flask_jwt_extended import create_access_token
-from app.models import (db, Purchase, PurchaseAudit, JournalEntry, StockMovement, PriceChange,
+from app.models import (PaymentAllocation, db, Purchase, PurchaseAudit, JournalEntry, StockMovement, PriceChange,
                         MovementType, ReferenceType, Supplier, ChartOfAccount, Item)
 from app.services.uom_service import configuration
 from app.services.purchase_service import PurchaseService
@@ -45,20 +45,21 @@ class PurchaseSafetyTests(unittest.TestCase):
 
     def snapshot(self):
         return (self.item.stock_quantity, self.item.average_cost, self.item.purchase_price, self.item.sale_price,
-                self.cash.current_balance, self.supplier.opening_balance,
+                self.cash.current_balance, self.supplier.current_balance,
                 *[model.query.count() for model in (PurchaseAudit, JournalEntry, StockMovement, PriceChange)])
 
     def test_mandatory_safe_correction_and_valid_cancellation(self):
         purchase = self.original()
         original_journal = PurchaseService.effective_entry(db.session.get(Purchase, purchase["id"])).id
-        self.assertEqual(self.supplier.opening_balance, D("4000"))
+        self.assertEqual(self.supplier.current_balance, D("4000"))
+        self.assertEqual(self.supplier.opening_balance, 0)
         corrected = self.edit(purchase["id"], purchase_items=[self.row("15")])
         self.assertEqual(corrected["invoice_number"], purchase["invoice_number"])
         self.assertEqual(D(corrected["total_amount"]), D("10500"))
         self.assertEqual(D(corrected["paid_amount"]), D("10000"))
         self.assertEqual(D(corrected["balance_due"]), D("500"))
         self.assertEqual(self.item.stock_quantity, D("15000"));self.assertEqual(self.item.average_cost,D("0.7"))
-        self.assertEqual(self.cash.current_balance, D("990000"));self.assertEqual(self.supplier.opening_balance,D("500"))
+        self.assertEqual(self.cash.current_balance, D("990000"));self.assertEqual(self.supplier.current_balance,D("500"));self.assertEqual(self.supplier.opening_balance,0)
         self.assertEqual(JournalEntry.query.count(),3)
         correction = PurchaseAudit.query.order_by(PurchaseAudit.id.desc()).first()
         self.assertEqual(correction.original_journal_id,original_journal)
@@ -66,7 +67,7 @@ class PurchaseSafetyTests(unittest.TestCase):
         self.assertTrue(correction.movement_ids);self.assertTrue(correction.price_change_ids)
         self.cancel(purchase["id"])
         self.assertEqual(self.item.stock_quantity,0);self.assertEqual(self.item.average_cost,0)
-        self.assertEqual(self.cash.current_balance,D("1000000"));self.assertEqual(self.supplier.opening_balance,0)
+        self.assertEqual(self.cash.current_balance,D("1000000"));self.assertEqual(self.supplier.current_balance,0);self.assertEqual(self.supplier.opening_balance,0)
         saved=db.session.get(Purchase,purchase["id"])
         self.assertEqual(saved.purchase_status,"cancelled");self.assertEqual(len(saved.purchase_items),1)
         self.assertIsNotNone(db.session.get(JournalEntry,original_journal));self.assertEqual(PurchaseAudit.query.count(),3)
@@ -103,7 +104,7 @@ class PurchaseSafetyTests(unittest.TestCase):
         for quantity in ("18","15","16"):
             self.edit(purchase["id"],purchase_items=[self.row(quantity)])
         self.assertEqual(self.item.stock_quantity,D("16000"));self.assertEqual(self.item.average_cost,D("0.7"))
-        self.assertEqual(self.supplier.opening_balance,D("1200"));self.assertEqual(self.cash.current_balance,D("990000"))
+        self.assertEqual(self.supplier.current_balance,D("1200"));self.assertEqual(self.supplier.opening_balance,0);self.assertEqual(self.cash.current_balance,D("990000"))
         self.assertEqual(JournalEntry.query.count(),7)
         before=self.snapshot()
         with self.assertRaisesRegex(ValueError,"changed"):
@@ -117,7 +118,7 @@ class PurchaseSafetyTests(unittest.TestCase):
     def test_note_only_update_allows_later_activity_inactive_items_and_linked_payments(self):
         purchase=self.purchase(purchase_items=[self.row()])
         PaymentService.create_supplier_payment(dict(supplier_id=self.supplier.id,purchase_id=purchase["id"],
-            account_id=self.cash.id,amount="100",payment_method="cash"),self.user_id)
+            account_id=self.cash.id,amount="100",payment_method="cash",request_key="linked-payment",payment_date="2026-01-01"),self.user_id)
         self.sale();self.item.is_active=False;db.session.commit();before=self.snapshot()
         current=PurchaseService.serialize_purchase(db.session.get(Purchase,purchase["id"]))
         payload={key:current[key] for key in ("supplier_id","payment_account_id","payment_method","paid_amount","tax_amount","discount_amount")}
@@ -173,11 +174,11 @@ class PurchaseSafetyTests(unittest.TestCase):
             self.edit(purchase["id"],paid_amount="9000",payment_correction_confirmed=False)
         self.assertEqual(self.snapshot(),before)
         PaymentService.create_supplier_payment(dict(supplier_id=self.supplier.id,purchase_id=purchase["id"],
-            account_id=self.cash.id,amount="100",payment_method="cash"),self.user_id)
+            account_id=self.cash.id,amount="100",payment_method="cash",request_key="linked-payment",payment_date="2026-01-01"),self.user_id)
         before=self.snapshot()
-        with self.assertRaisesRegex(ValueError,"linked supplier payments"):self.cancel(purchase["id"])
-        with self.assertRaisesRegex(ValueError,"linked supplier payments"):self.edit(purchase["id"],purchase_items=[self.row("15")])
-        self.assertEqual(self.snapshot(),before);self.assertEqual(len(db.session.get(Purchase,purchase["id"]).supplier_payments),1)
+        with self.assertRaisesRegex(ValueError,"linked invoice payments"):self.cancel(purchase["id"])
+        with self.assertRaisesRegex(ValueError,"linked invoice payments"):self.edit(purchase["id"],purchase_items=[self.row("15")])
+        self.assertEqual(self.snapshot(),before);self.assertEqual(PaymentAllocation.query.filter_by(purchase_id=purchase["id"]).count(),1)
 
     def test_failed_posting_or_price_sync_rolls_back_every_effect(self):
         purchase=self.original();before=self.snapshot()
@@ -250,12 +251,12 @@ class PurchaseSafetyTests(unittest.TestCase):
         other=Supplier(supplier_name="Other supplier",opening_balance=D("0"))
         db.session.add(other);db.session.commit()
         self.edit(purchase["id"],supplier_id=other.id)
-        self.assertEqual(self.supplier.opening_balance,0);self.assertEqual(other.opening_balance,D("4000"))
+        self.assertEqual(self.supplier.current_balance,0);self.assertEqual(other.current_balance,D("4000"));self.assertEqual(other.opening_balance,0)
         client=self.app.test_client()
         for supplier,expected in ((self.supplier,"0"),(other,"4000")):
             data=client.get(f"/api/accounts/supplier-ledger/{supplier.id}",headers=self.headers()).get_json()["data"]
             self.assertEqual(D(data["closing_balance"]),D(expected));self.assertEqual(D(data["account"]["derived_opening_balance"]),0)
-        self.cancel(purchase["id"]);self.assertEqual(other.opening_balance,0)
+        self.cancel(purchase["id"]);self.assertEqual(other.current_balance,0);self.assertEqual(other.opening_balance,0)
         self.assert_balanced()
 
     def test_supplier_ledger_keeps_invoice_and_initial_payment_rows(self):

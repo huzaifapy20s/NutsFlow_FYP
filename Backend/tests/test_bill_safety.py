@@ -3,7 +3,7 @@ from decimal import Decimal as D
 from unittest.mock import patch
 from flask_jwt_extended import create_access_token
 import test_uom
-from app.models import db, Sale, SaleAudit, JournalEntry, StockMovement
+from app.models import PaymentAllocation, db, Sale, SaleAudit, JournalEntry, StockMovement
 from app.services.sale_service import SaleService
 from app.services.report_service import ReportService
 from app.services.accounting_service import AccountingService
@@ -92,8 +92,10 @@ class BillSafetyTests(unittest.TestCase):
     def test_credit_cancel_and_insufficient_settlement(self):
         self.purchase()
         credit=self.sale()
-        self.assertEqual(self.customer.opening_balance,D("300"))
+        self.assertEqual(self.customer.current_balance,D("300"))
+        self.assertEqual(self.customer.opening_balance,0)
         SaleService.cancel_sale(credit["id"],self.change_context(credit["id"]),self.user_id)
+        self.assertEqual(self.customer.current_balance,0)
         self.assertEqual(self.customer.opening_balance,0)
         paid=self.sale(paid_amount="300",payment_method="cash")
         self.cash.current_balance=D("0");db.session.commit()
@@ -103,9 +105,9 @@ class BillSafetyTests(unittest.TestCase):
     def test_linked_payment_is_preserved(self):
         from app.services.payment_service import PaymentService
         self.purchase();sale=self.sale()
-        PaymentService.create_customer_payment(dict(customer_id=self.customer.id,sale_id=sale["id"],account_id=self.cash.id,amount="100",payment_method="cash"),self.user_id)
+        PaymentService.create_customer_payment(dict(customer_id=self.customer.id,sale_id=sale["id"],account_id=self.cash.id,amount="100",payment_method="cash",request_key="linked-payment",payment_date="2026-01-01"),self.user_id)
         with self.assertRaises(ValueError):SaleService.cancel_sale(sale["id"],self.change_context(sale["id"]),self.user_id)
-        self.assertEqual(len(db.session.get(Sale,sale["id"]).customer_payments),1)
+        self.assertEqual(PaymentAllocation.query.filter_by(sale_id=sale["id"]).count(),1)
 
     def test_duplicate_create_key_and_failed_corrected_posting(self):
         self.purchase()

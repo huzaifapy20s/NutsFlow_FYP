@@ -161,10 +161,10 @@ class ReturnService:
                 movements.append(ReturnService.move(invoice,kind,item,q,cost,MovementType.ADJUSTMENT_OUT,user_id))
         party=invoice.customer if kind=="sales" else invoice.supplier
         if due and not party:raise ValueError("Original invoice party is missing.")
-        if party:party.opening_balance-=due
+        if party:party.current_balance-=due
         before_due=invoice.balance_due;invoice.balance_due-=due
         invoice.payment_status=PaymentStatus.PAID if not invoice.balance_due else PaymentStatus.PARTIAL if invoice.paid_amount else PaymentStatus.UNPAID
-        if account:account.current_balance+=-sign*refund
+        if account:AccountingService.apply_financial_account_delta(account,-sign*refund,label=f"{kind} return refund")
         journal=AccountingService.create_journal_entry(entry_date=date.today(),reference_type=ReferenceType.SALE if kind=="sales" else ReferenceType.PURCHASE,
             reference_id=invoice.id,description=f"{kind.title()} return for {invoice.invoice_number}",created_by_id=user_id,lines=lines)
         document=ReturnDocument(kind=kind,reference="pending",request_key=key,fingerprint=fingerprint,reason=reason.strip(),
@@ -202,14 +202,16 @@ class ReturnService:
             opposite=MovementType.ADJUSTMENT_IN if row.movement_type==MovementType.ADJUSTMENT_OUT else MovementType.ADJUSTMENT_OUT
             movements.append(ReturnService.move(invoice,document.kind,locked[row.item_id],row.quantity,row.unit_cost,opposite,user_id))
         entry=db.session.get(JournalEntry,document.journal_id)
+        AccountingService.ensure_period_open(entry.entry_date)
         reversal=AccountingService.create_journal_entry(entry_date=date.today(),reference_type=entry.reference_type,reference_id=entry.reference_id,
+            reversed_entry_id=entry.id,operation_type="reversal",
             description=f"Cancellation of return {document.reference}; journal #{entry.id}",created_by_id=user_id,
             lines=[dict(account_id=line.account_id,debit_amount=line.credit_amount,credit_amount=line.debit_amount) for line in entry.lines])
         party=invoice.customer if document.kind=="sales" else invoice.supplier
-        if party:party.opening_balance+=document.due_applied
+        if party:party.current_balance+=document.due_applied
         invoice.balance_due+=document.due_applied
         invoice.payment_status=PaymentStatus.PAID if not invoice.balance_due else PaymentStatus.PARTIAL if invoice.paid_amount else PaymentStatus.UNPAID
-        if account:account.current_balance+=(1 if document.kind=="sales" else -1)*document.refund
+        if account:AccountingService.apply_financial_account_delta(account,(1 if document.kind=="sales" else -1)*document.refund,label="return cancellation refund")
         document.status="cancelled";document.revision+=1;document.reversal_id=reversal.id
         document.audit=[*document.audit,dict(action="cancelled",user_id=user_id,at=datetime.now(timezone.utc).isoformat(),reason=payload["reason"],reversal_id=reversal.id,movement_ids=movements)]
         db.session.commit();return ReturnService.serialize(document)

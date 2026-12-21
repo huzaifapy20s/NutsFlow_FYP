@@ -54,10 +54,18 @@ class SupplierPayment(TimestampMixin, db.Model):
         nullable=False,
     )
 
+    # Nullable source leaves unverified historical payments unchanged.
+    source_journal_id = db.Column(db.Integer, ForeignKey("journal_entries.id", use_alter=True, name="fk_supplier_payments_source"), unique=True)
+    verification_note = db.Column(Text)
+    cancelled_at = db.Column(DateTime(timezone=True))
+    cancelled_by_id = db.Column(db.Integer, ForeignKey("users.id"))
+    cancellation_reason = db.Column(Text)
+    reversal_id = db.Column(db.Integer, ForeignKey("journal_entries.id", use_alter=True, name="fk_supplier_payments_reversal"), unique=True)
+
     supplier: Mapped["Supplier"] = relationship(back_populates="payments")
     purchase: Mapped["Purchase"] = relationship(back_populates="supplier_payments")
     account: Mapped["FinancialAccount"] = relationship(back_populates="supplier_payments")
-    created_by: Mapped["User"] = relationship(back_populates="supplier_payments_created")
+    created_by: Mapped["User"] = relationship(back_populates="supplier_payments_created", foreign_keys=[created_by_id])
     journal_entries: Mapped[list["JournalEntry"]] = relationship(
-        back_populates="supplier_payment"
+        back_populates="supplier_payment", foreign_keys="JournalEntry.supplier_payment_id"
     )

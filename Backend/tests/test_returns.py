@@ -41,7 +41,7 @@ class ReturnTests(unittest.TestCase):
         purchase=self.setup_invoice("purchases");payload=self.payload(purchase,"purchases","5");payload["settlement"]="outstanding"
         ReturnService.create("purchases",purchase["id"],payload,self.user_id)
         self.assertEqual(self.item.stock_quantity,D("15000"));self.assertEqual(self.item.average_cost,D("0.7"))
-        self.assertEqual(self.item.stock_quantity*self.item.average_cost,D("10500"));self.assertEqual(self.supplier.opening_balance,D("500"))
+        self.assertEqual(self.item.stock_quantity*self.item.average_cost,D("10500"));self.assertEqual(self.supplier.current_balance,D("500"));self.assertEqual(self.supplier.opening_balance,0)
         self.assertEqual(db.session.get(Purchase,purchase["id"]).balance_due,D("500"));self.assertEqual(Purchase.query.count(),1)
         self.assertEqual(D(ProductReportService.period_purchases()[0]["total_purchases"]),D("10500"));self.assert_balanced()
     def test_full_partial_overreturn_and_idempotency(self):
@@ -92,7 +92,7 @@ class ReturnTests(unittest.TestCase):
         sale=self.sale(rows=[dict(item_id=self.item.id,quantity="5",selected_unit="kg",unit_price="900")])
         payload=self.payload(sale,"sales");payload["settlement"]="outstanding"
         ReturnService.create("sales",sale["id"],payload,self.user_id)
-        self.assertEqual(self.customer.opening_balance,D("2700"))
+        self.assertEqual(self.customer.current_balance,D("2700"));self.assertEqual(self.customer.opening_balance,0)
         token=create_access_token(identity=str(self.user_id),additional_claims={"role":"admin"})
         headers={"Authorization":"Bearer "+token};client=self.app.test_client()
         ledger=client.get(f"/api/accounts/customer-ledger/{self.customer.id}",headers=headers).get_json()["data"]
@@ -105,7 +105,7 @@ class ReturnTests(unittest.TestCase):
         self.assertEqual(D(result["due_applied"]),D("4000"));self.assertEqual(D(result["refund"]),D("3000"))
         self.assertEqual(self.cash.current_balance,before+D("3000"))
         ReturnService.cancel(result["id"],dict(expected_revision=1,reason="Wrong return",correction_confirmed=True,settled=True),self.user_id)
-        self.assertEqual(self.cash.current_balance,before);self.assertEqual(self.supplier.opening_balance,D("4000"));self.assert_balanced()
+        self.assertEqual(self.cash.current_balance,before);self.assertEqual(self.supplier.current_balance,D("4000"));self.assertEqual(self.supplier.opening_balance,0);self.assert_balanced()
     def test_insufficient_stock_or_refund_balance(self):
         purchase=self.setup_invoice("purchases")
         self.sale(rows=[dict(item_id=self.item.id,quantity="19",selected_unit="kg",unit_price="900")])
@@ -169,4 +169,4 @@ class ReturnTests(unittest.TestCase):
         from app.models import ChartOfAccount
         inventory_id=ChartOfAccount.query.filter_by(account_code="1200").one().id
         net=sum((line.debit_amount-line.credit_amount for journal in JournalEntry.query.all() for line in journal.lines if line.account_id==inventory_id),D("0"))
-        self.assertEqual(net,0);self.assertEqual(self.supplier.opening_balance,0);self.assert_balanced()
+        self.assertEqual(net,0);self.assertEqual(self.supplier.current_balance,0);self.assertEqual(self.supplier.opening_balance,0);self.assert_balanced()

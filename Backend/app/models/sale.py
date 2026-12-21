@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, String, Text, UniqueConstraint, JSON, text
+from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Index, String, Text, UniqueConstraint, JSON, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import MONEY_PRECISION, db, enum_column
@@ -32,6 +32,7 @@ class Sale(TimestampMixin, db.Model):
         CheckConstraint("paid_amount >= 0", name="ck_sales_paid_non_negative"),
         CheckConstraint("balance_due >= 0", name="ck_sales_balance_due_non_negative"),
         Index("ix_sales_sale_date", "sale_date"),
+        Index("ix_sales_due_date", "due_date"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -53,6 +54,7 @@ class Sale(TimestampMixin, db.Model):
         nullable=False,
         server_default=text("CURRENT_TIMESTAMP"),
     )
+    due_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     subtotal: Mapped[Decimal] = mapped_column(
         MONEY_PRECISION,
         nullable=False,

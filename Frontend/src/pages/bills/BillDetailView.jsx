@@ -1,6 +1,7 @@
+import PaymentModal from "../../components/PaymentModal";
 import BillSafetyModal from "../../components/BillSafetyModal";
 import CompactPageHeader from "../../components/common/CompactPageHeader";
-import { formatRate } from "../../utils/formatters";
+import { formatRate, paymentStatusLabel } from "../../utils/formatters";
 import { groupedQuantities, quantityParts } from "../../utils/uom";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams, useNavigate, useSearchParams } from "react-router-dom";
@@ -90,6 +91,7 @@ export default function BillDetailView() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [safety,setSafety] = useState(null);
+  const [paymentOpen, setPaymentOpen] = useState(false);
   const admin = useSelector(state=>state.auth.user?.role) === "admin";
   const deleteLoading = false;
 
@@ -699,9 +701,11 @@ export default function BillDetailView() {
       `}</style>
 
       <div className="nf-bill-page">
+        {paymentOpen && <PaymentModal kind="customer" partyId={bill.customer_id} invoiceId={Number(billId)} onClose={()=>setPaymentOpen(false)} onSaved={fetchBillDetails}/>}
         <div className="nf-screen-toolbar"><CompactPageHeader title="Bill details" subtitle={`${bill.invoice_number}${bill.sale_status === "voided" ? " (CANCELLED)" : ""}`}>
           {safety&&<BillSafetyModal selection={safety} onClose={()=>setSafety(null)} onSaved={fetchBillDetails}/>}{admin&&<button type="button" className="secondary-btn" onClick={()=>setSafety({id:Number(billId)})}>View History</button>}
-          <span className="status-badge">{bill.sale_status === "voided" ? "Cancelled" : bill.payment_status || "unpaid"}</span><button type="button" className="secondary-btn" onClick={() => navigate("/bills")}><ArrowLeft size={14} />Back</button><button type="button" className="primary-btn" onClick={handlePrint}><Printer size={14} />Print receipt</button><button type="button" className="secondary-btn" style={{display:admin && bill.sale_status==="completed" ? undefined : "none"}} disabled={!admin || bill.sale_status!=="completed"} onClick={handleUpdateBill}><Edit size={14} />Update</button><button type="button" className="danger-btn" style={{display:admin && bill.sale_status==="completed" ? undefined : "none"}} disabled={deleteLoading || !admin || bill.sale_status!=="completed"} onClick={handleDeleteBill}><Trash2 size={14} />{deleteLoading ? "Cancelling..." : "Cancel Bill"}</button>
+          {admin && bill.customer_id && <button type="button" className="secondary-btn" onClick={()=>setPaymentOpen(true)}>Receive Payment / History</button>}
+          <span className="status-badge">{bill.sale_status === "voided" ? "Cancelled" : paymentStatusLabel(bill.payment_status)}</span><button type="button" className="secondary-btn" onClick={() => navigate("/bills")}><ArrowLeft size={14} />Back</button><button type="button" className="primary-btn" onClick={handlePrint}><Printer size={14} />Print receipt</button><button type="button" className="secondary-btn" style={{display:admin && bill.sale_status==="completed" ? undefined : "none"}} disabled={!admin || bill.sale_status!=="completed"} onClick={handleUpdateBill}><Edit size={14} />Update</button><button type="button" className="danger-btn" style={{display:admin && bill.sale_status==="completed" ? undefined : "none"}} disabled={deleteLoading || !admin || bill.sale_status!=="completed"} onClick={handleDeleteBill}><Trash2 size={14} />{deleteLoading ? "Cancelling..." : "Cancel Bill"}</button>
         </CompactPageHeader></div>
 
         <div className="nf-preview-shell">
@@ -732,7 +736,7 @@ export default function BillDetailView() {
                 <div className="nf-meta-row">
                   <span className="nf-meta-label">Status:</span>
                   <span className="nf-meta-value" style={{ textTransform: "capitalize" }}>
-                    {bill.sale_status === "voided" ? "Cancelled" : bill.payment_status || "unpaid"}
+                    {bill.sale_status === "voided" ? "Cancelled" : paymentStatusLabel(bill.payment_status)}
                   </span>
                 </div>
                 {bill.payment_method ? (
@@ -826,10 +830,23 @@ export default function BillDetailView() {
                   <span className="nf-side-label">Date & Time</span>
                   <span className="nf-side-value">{formatReceiptDate(bill.sale_date)}</span>
                 </div>
+                {bill.due_date && (
+                  <div className="nf-side-row">
+                    <span className="nf-side-label">Due Date</span>
+                    <span className="nf-side-value">
+                      {formatReceiptDate(bill.due_date).split(",")[0]}
+                      {bill.is_overdue && (
+                        <span className="ml-1.5 inline-flex rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-semibold text-rose-700">
+                          Overdue {bill.overdue_days}d
+                        </span>
+                      )}
+                    </span>
+                  </div>
+                )}
                 <div className="nf-side-row">
                   <span className="nf-side-label">Payment Status</span>
                   <span className="nf-side-value" style={{ textTransform: "capitalize" }}>
-                    {bill.sale_status === "voided" ? "Cancelled" : bill.payment_status || "unpaid"}
+                    {bill.sale_status === "voided" ? "Cancelled" : paymentStatusLabel(bill.payment_status)}
                   </span>
                 </div>
                 <div className="nf-side-row">

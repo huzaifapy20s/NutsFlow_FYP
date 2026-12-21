@@ -189,6 +189,18 @@ export default function PosPage() {
 
         <div className="pos-payment-grid"><div><label htmlFor="pos-discount">Discount (%)</label><div className="pos-input-suffix"><input id="pos-discount" type="number" min="0" max="100" step="any" value={pos.discount_percent} onChange={event => field("discount_percent", event.target.value)} /><span>%</span></div></div>
           <div><div className="pos-paid-label"><label htmlFor="pos-paid">Paid (PKR)</label><button type="button" title="Pay the exact total (F8)" onClick={() => field("paid_amount", totals.total)}>Exact <kbd>F8</kbd></button></div><input id="pos-paid" type="text" inputMode="decimal" value={pos.paid_amount} onChange={event => field("paid_amount", event.target.value.replace(/[^\d.,]/g, ""))} /></div></div>
+        {(Number(totals.balance) > 0 || Boolean(pos.due_date)) && (
+          <div className="pos-note-field">
+            <label htmlFor="pos-due-date">Due date <span>optional</span></label>
+            <input
+              id="pos-due-date"
+              type="date"
+              min={editingBill?.sale_date ? String(editingBill.sale_date).slice(0, 10) : new Date().toLocaleDateString("en-CA")}
+              value={pos.due_date || ""}
+              onChange={event => field("due_date", event.target.value)}
+            />
+          </div>
+        )}
         {editingBill&&<div className="pos-note-field">
           <label>Correction reason<input value={pos.correction_reason} onChange={e=>field("correction_reason",e.target.value)} /></label>
           <label className="mt-2" style={confirmationStyle}>

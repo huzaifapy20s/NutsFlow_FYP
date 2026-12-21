@@ -131,7 +131,6 @@ export default function CustomerPage() {
         listing.reload();
         setIsCustomerModalOpen(false);
         setErrors({});
-        alert("Customer updated successfully.");
       }
     } else {
       const resultAction = await dispatch(createCustomer());
@@ -139,7 +138,6 @@ export default function CustomerPage() {
         listing.reload();
         setIsCustomerModalOpen(false);
         setErrors({});
-        alert("Customer created successfully.");
       }
     }
   };
@@ -279,7 +277,8 @@ export default function CustomerPage() {
               </thead>
               <tbody className="divide-y divide-slate-100 bg-white">
                 {filteredCustomers.map((customer, index) => {
-                  const hasBalance = Number(customer.opening_balance || 0) > 0;
+                  const currentBalance = customer.current_balance ?? customer.opening_balance;
+                  const hasBalance = Number(currentBalance || 0) > 0;
 
                   return (
                     <tr key={customer.id || index} className="group transition hover:bg-[#ffcf83]/[0.08]">
@@ -324,7 +323,7 @@ export default function CustomerPage() {
                         <div
                           className="balance-cell"
                         >
-                          <span className="font-semibold tabular-nums">{formatCurrency(customer.opening_balance)}</span>
+                          <span className="font-semibold tabular-nums">{formatCurrency(currentBalance)}</span>
                           <span className="mt-0.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">
                             {hasBalance ? "Due" : "Clear"}
                           </span>
@@ -547,7 +546,7 @@ export default function CustomerPage() {
               <DetailBlock label="Phone" value={selectedCustomer.phone || "-"} />
               <DetailBlock label="Email" value={selectedCustomer.email || "-"} />
               <DetailBlock label="Opening Balance" value={formatCurrency(selectedCustomer.opening_balance)} />
-              <DetailBlock label="Balance Due" value={formatCurrency(selectedCustomer.opening_balance)} />
+              <DetailBlock label="Balance Due" value={formatCurrency(selectedCustomer.current_balance ?? selectedCustomer.opening_balance)} />
               <DetailBlock label="Address" value={selectedCustomer.address || "-"} wide />
             </div>
           </div>

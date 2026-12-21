@@ -48,7 +48,8 @@ export const fetchCustomerAccounts = createAsyncThunk("accounts/fetchCustomerAcc
       id: customer.id,
       account_name: customer.full_name,
       account_type: "asset",
-      current_balance: customer.opening_balance,
+      opening_balance: customer.opening_balance,
+      current_balance: customer.current_balance ?? customer.opening_balance,
       is_active: customer.is_active,
       entity_type: "customer",
     }));
@@ -64,7 +65,8 @@ export const fetchSupplierAccounts = createAsyncThunk("accounts/fetchSupplierAcc
       id: supplier.id,
       account_name: supplier.supplier_name,
       account_type: "liability",
-      current_balance: supplier.opening_balance,
+      opening_balance: supplier.opening_balance,
+      current_balance: supplier.current_balance ?? supplier.opening_balance,
       is_active: supplier.is_active,
       entity_type: "supplier",
     }));

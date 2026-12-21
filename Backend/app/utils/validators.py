@@ -55,3 +55,34 @@ def parse_date_value(value, field_name: str) -> date:
         return datetime.strptime(str(value), "%Y-%m-%d").date()
     except (TypeError, ValueError):
         raise ValueError(f"{field_name} must be in YYYY-MM-DD format.")
+
+
+def parse_optional_due_date(value, invoice_date: date) -> date | None:
+    if value is None or str(value).strip() == "":
+        return None
+    due = parse_date_value(value, "due_date")
+    if due < invoice_date:
+        raise ValueError(
+            f"Due date ({due.isoformat()}) cannot be earlier than the invoice date ({invoice_date.isoformat()})."
+        )
+    return due
+
+
+def overdue_info(
+    due_date: date | None,
+    balance_due,
+    *,
+    is_completed: bool = True,
+    as_of: date | None = None,
+) -> dict:
+    ref = as_of or date.today()
+    due_amt = Decimal(str(balance_due or 0))
+    if due_date is not None and is_completed and due_amt > Decimal("0") and ref > due_date:
+        days = (ref - due_date).days
+    else:
+        days = 0
+    return {
+        "due_date": due_date.isoformat() if due_date else None,
+        "overdue_days": days,
+        "is_overdue": days > 0,
+    }

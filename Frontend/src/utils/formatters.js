@@ -48,3 +48,5 @@ export function formatDate(value) {
 
   return new Date(value).toLocaleDateString();
 }
+
+export const paymentStatusLabel = status => ({ unpaid: "Due", partial: "Partially Paid", paid: "Paid" }[status] || status || "Due");

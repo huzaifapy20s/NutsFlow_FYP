@@ -23,6 +23,8 @@ def main() -> None:
             # EQUITY
             ("3000", "Capital", ChartAccountType.EQUITY, None),
             ("3100", "Retained Earnings", ChartAccountType.EQUITY, None),
+            ("3200", "Owner Drawings", ChartAccountType.EQUITY, None),
+            ("3300", "Opening Balance Equity", ChartAccountType.EQUITY, None),
             
             # INCOME
             ("4000", "Sales Revenue", ChartAccountType.INCOME, None),

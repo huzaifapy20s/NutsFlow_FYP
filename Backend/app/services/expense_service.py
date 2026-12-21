@@ -66,12 +66,14 @@ class ExpenseService:
         # Reverse actual posted lines, retaining their accounts and references.
         reversal = AccountingService.create_journal_entry(entry_date=date.today(), reference_type=ReferenceType.EXPENSE,
             reference_id=expense.id, expense_id=expense.id, created_by_id=user_id,
+            reversed_entry_id=entry.id, operation_type="reversal",
             description=f"Expense #{expense.id}: reversal of journal #{entry.id}",
             lines=[dict(account_id=line.account_id, debit_amount=line.credit_amount,
                         credit_amount=line.debit_amount, line_description=f"Reversal of journal #{entry.id}") for line in entry.lines])
         accounts = FinancialAccount.query.filter(FinancialAccount.chart_account_id.in_([line.account_id for line in entry.lines])).order_by(FinancialAccount.id).with_for_update().all()
         for account in accounts:
-            account.current_balance += sum((line.credit_amount-line.debit_amount for line in entry.lines if line.account_id == account.chart_account_id), Decimal("0"))
+            delta = sum((line.credit_amount-line.debit_amount for line in entry.lines if line.account_id == account.chart_account_id), Decimal("0"))
+            AccountingService.apply_financial_account_delta(account, delta, label="expense reversal")
         return reversal
 
     @staticmethod
@@ -95,7 +97,7 @@ class ExpenseService:
         expense = Expense(**values, created_by_id=user_id, request_key=key, status="posted")
         db.session.add(expense)
         db.session.flush()
-        account.current_balance -= expense.amount
+        AccountingService.apply_financial_account_delta(account, -expense.amount, label="expense payment")
         journal = AccountingService.create_expense_entry(expense, user_id)
         ExpenseService.audit(expense, "created", user_id, journal=journal)
         db.session.commit()
@@ -132,6 +134,7 @@ class ExpenseService:
         original = reversal = journal = None
         if financial:
             original = ExpenseService.effective_entry(expense)
+            AccountingService.ensure_period_open(original.entry_date)
             reversal = ExpenseService.reverse(expense, original, user_id)
             if account.current_balance < values["amount"]:
                 raise ValueError("Insufficient balance in the selected account.")
@@ -140,7 +143,7 @@ class ExpenseService:
         db.session.flush()
         db.session.expire(expense, ["paid_from_account", "expense_category_account"])
         if financial:
-            account.current_balance -= expense.amount
+            AccountingService.apply_financial_account_delta(account, -expense.amount, label="expense correction")
             journal = AccountingService.create_expense_entry(expense, user_id)
         ExpenseService.audit(expense, "corrected" if financial else "updated", user_id, old, journal=journal, reversal=reversal, original=original)
         db.session.commit()
@@ -161,6 +164,7 @@ class ExpenseService:
             reason += ": " + explanation
         old = ExpenseService.values(expense)
         entry = ExpenseService.effective_entry(expense)
+        AccountingService.ensure_period_open(entry.entry_date)
         reversal = ExpenseService.reverse(expense, entry, user_id)
         expense.status = "cancelled"
         expense.cancelled_at = datetime.now(timezone.utc)

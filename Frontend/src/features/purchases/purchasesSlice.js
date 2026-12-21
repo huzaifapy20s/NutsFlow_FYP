@@ -9,6 +9,7 @@ const initialDraft = {
   discount_amount: "0.00",
   paid_amount: "0.00",
   payment_method: "cash",
+  due_date: "",
   notes: "",
   purchase_items: [{ item_id: "", quantity: "0.00", unit_cost: "0.00" }],
 };
@@ -60,7 +61,7 @@ const purchasesSlice = createSlice({
       state.draft[field] = value;
     },
     setPurchaseDraft: (state, action) => {
-      state.draft = { ...action.payload, purchase_items: action.payload.purchase_items.map(row => ({
+      state.draft = { ...action.payload, due_date: action.payload.due_date || "", purchase_items: action.payload.purchase_items.map(row => ({
         ...row, quantity: formatInputDecimal(row.quantity), unit_cost: formatInputDecimal(row.unit_cost),
       })) };
       for (const name of ["discount_amount", "tax_amount", "paid_amount"]) {

@@ -14,7 +14,7 @@ from app.services.invoice_number_service import InvoiceNumberService
 from app.services.catalog_service import snapshot, serialize_snapshot
 from app.services.uom_service import calculate_line, serialize_line, money
 from app.services.transaction_service import atomic_commerce, lock_items
-from app.utils.validators import parse_decimal, parse_int, require_fields
+from app.utils.validators import overdue_info, parse_decimal, parse_int, parse_optional_due_date, require_fields
 
 
 class SaleService:
@@ -127,11 +127,13 @@ class SaleService:
             payment_status = PaymentStatus.PARTIAL
 
         invoice_number = SaleService._generate_invoice_number()
+        due_date = parse_optional_due_date(payload.get("due_date"), date.today())
 
         sale = Sale(
             invoice_number=invoice_number, request_key=key,
             customer_id=customer.id if customer else None,
             receipt_account_id=receipt_account.id if receipt_account else None,
+            due_date=due_date,
             subtotal=subtotal,
             discount_amount=discount_amount,
             tax_amount=tax_amount,
@@ -158,11 +160,11 @@ class SaleService:
         InventoryService.apply_sale_stock(sale, sale.sale_items, user_id)
 
         if receipt_account and paid_amount > 0:
-            receipt_account.current_balance += paid_amount
+            AccountingService.apply_financial_account_delta(receipt_account, paid_amount, label="sale receipt")
 
-        # Update customer balance for outstanding amount
+        # Update customer current balance for outstanding amount (opening_balance stays immutable)
         if customer and balance_due > 0:
-            customer.opening_balance += balance_due
+            customer.current_balance += balance_due
 
         journal = AccountingService.create_sale_entry(sale, created_by_id=user_id)
         SaleService.audit(sale,"created",user_id,journal=journal,request_fingerprint=fingerprint)
@@ -172,8 +174,9 @@ class SaleService:
 
     @staticmethod
     def serialize_sale(sale: Sale) -> dict:
+        from app.services.payment_service import PaymentService
         from app.services.return_service import ReturnService
-        return {
+        return {**PaymentService.invoice_summary("customer", sale.id), 
             "return_status":ReturnService.status("sales",sale),
             "id": sale.id,
             "revision": db.session.query(db.func.max(SaleAudit.id)).filter_by(sale_id=sale.id).scalar() or 0,
@@ -182,6 +185,11 @@ class SaleService:
             "cancellation_reason": sale.cancellation_reason,
             "invoice_number": sale.invoice_number,
             "sale_date": sale.sale_date.isoformat(),
+            **overdue_info(
+                sale.due_date,
+                sale.balance_due,
+                is_completed=sale.sale_status == SaleStatus.COMPLETED,
+            ),
             "customer_id": sale.customer_id,
             "customer": {
                 "id": sale.customer.id,
@@ -290,17 +298,20 @@ class SaleService:
         sale=Sale.query.filter_by(id=sale_id).with_for_update().populate_existing().first()
         if not sale: raise LookupError("Bill not found.")
         SaleService.check_change(sale,payload)
+        from app.services.payment_service import PaymentService
+        PaymentService.guard_invoice("customer", sale.id)
         from app.services.return_service import ReturnService
         ReturnService.guard("sales",sale.id)
         if payload.get("stock_recovery_confirmed") is not True: raise ValueError("Confirm the bill was incorrect or goods have been recovered. Otherwise use a supported stock reconciliation workflow.")
         if sale.paid_amount and payload.get("payment_correction_confirmed") is not True: raise ValueError("Payment/refund settlement must be resolved before cancelling this bill.")
         lock_items([line.item_id for line in sale.sale_items]);SaleService.safe_stock(sale)
         old=SaleService.serialize_sale(sale);entry=SaleService.effective_entry(sale)
+        AccountingService.ensure_period_open(entry.entry_date)
         if sale.receipt_account and sale.receipt_account.current_balance < sale.paid_amount: raise ValueError("Payment account has insufficient balance to correct the recorded receipt.")
         reversal=AccountingService.reverse_sale_entry(sale,user_id)
         InventoryService.reverse_sale_stock(sale,sale.sale_items,user_id)
-        if sale.customer: sale.customer.opening_balance-=sale.balance_due
-        if sale.receipt_account: sale.receipt_account.current_balance-=sale.paid_amount
+        if sale.customer: sale.customer.current_balance-=sale.balance_due
+        if sale.receipt_account: AccountingService.apply_financial_account_delta(sale.receipt_account,-sale.paid_amount,label="bill cancellation")
         sale.sale_status=SaleStatus.VOIDED;sale.cancelled_at=datetime.now(timezone.utc);sale.cancelled_by_id=user_id;sale.cancellation_reason=payload["reason"].strip()
         SaleService.audit(sale,"cancelled",user_id,old,payload["reason"],reversal=reversal,original=entry)
         db.session.commit();return SaleService.serialize_sale(sale)
@@ -323,7 +334,11 @@ class SaleService:
             else: financial |= str(payload[key] or "")!=str(getattr(sale,key).value if hasattr(getattr(sale,key),"value") else getattr(sale,key) or "")
         if not financial:
             if "notes" in payload: sale.notes=payload["notes"]
+            if "due_date" in payload:
+                sale.due_date = parse_optional_due_date(payload.get("due_date"), sale.sale_date.date())
             SaleService.audit(sale,"edited",user_id,old,payload["reason"]);db.session.commit();return SaleService.serialize_sale(sale)
+        from app.services.payment_service import PaymentService
+        PaymentService.guard_invoice("customer", sale.id)
         from app.services.return_service import ReturnService
         ReturnService.guard("sales",sale.id)
         if parse_decimal(payload.get("paid_amount",sale.paid_amount),"paid_amount")<sale.paid_amount and payload.get("payment_correction_confirmed") is not True:
@@ -333,6 +348,7 @@ class SaleService:
         if "sale_items" in payload and payload.get("stock_recovery_confirmed") is not True:
             raise ValueError("Confirm the correction reflects the goods actually supplied/recovered.")
         entry=SaleService.effective_entry(sale)
+        AccountingService.ensure_period_open(entry.entry_date)
         journal,reversal=SaleService._apply_correction(sale_id,payload,user_id)
         # Correction is posted today; original invoice date and number remain intact.
         journal.entry_date=date.today()
@@ -372,7 +388,7 @@ class SaleService:
 
         # Step 1: Reverse old customer balance effect
         if old_customer is not None and old_balance_due > 0:
-            old_customer.opening_balance = (old_customer.opening_balance - old_balance_due).quantize(Decimal("0.01"))
+            old_customer.current_balance = (old_customer.current_balance - old_balance_due).quantize(Decimal("0.01"))
 
         # Cash/bank balances are reconciled by their net effect after validation.
         # Step 3: Reverse old accounting journal entries
@@ -487,9 +503,11 @@ class SaleService:
             new_receipt = SaleService.resolve_receipt_account(sale.payment_method, requested_account)
             sale.receipt_account = new_receipt
 
-        # Step 10: Update notes if provided
+        # Step 10: Update notes and optional due_date if provided
         if "notes" in payload:
             sale.notes = payload.get("notes")
+        if "due_date" in payload:
+            sale.due_date = parse_optional_due_date(payload.get("due_date"), sale.sale_date.date())
 
         # Step 11: Recalculate balance_due and payment_status
         sale.balance_due = (sale.total_amount - sale.paid_amount).quantize(Decimal("0.01"))
@@ -505,19 +523,23 @@ class SaleService:
 
         # Step 12: Apply new customer balance effect
         if new_customer is not None and sale.balance_due > 0:
-            new_customer.opening_balance = (new_customer.opening_balance + sale.balance_due).quantize(Decimal("0.01"))
+            new_customer.current_balance = (new_customer.current_balance + sale.balance_due).quantize(Decimal("0.01"))
 
         # Reconcile only the actual net account correction, without a temporary
         # full refund that could incorrectly overdraw an otherwise valid account.
         if old_receipt is new_receipt and old_receipt is not None:
-            balance=old_receipt.current_balance + sale.paid_amount-old_paid
-            if balance < 0: raise ValueError("Payment account has insufficient balance for the recorded receipt correction.")
-            old_receipt.current_balance=balance
+            AccountingService.apply_financial_account_delta(
+                old_receipt, sale.paid_amount - old_paid, label="recorded receipt correction"
+            )
         else:
             if old_receipt is not None:
-                if old_receipt.current_balance < old_paid: raise ValueError("Payment account has insufficient balance for the recorded receipt correction.")
-                old_receipt.current_balance-=old_paid
-            if new_receipt is not None:new_receipt.current_balance+=sale.paid_amount
+                AccountingService.apply_financial_account_delta(
+                    old_receipt, -old_paid, label="recorded receipt correction"
+                )
+            if new_receipt is not None:
+                AccountingService.apply_financial_account_delta(
+                    new_receipt, sale.paid_amount, label="recorded receipt correction"
+                )
 
         # Step 14: Create fresh accounting journal entry for updated sale
         db.session.flush()

@@ -12,7 +12,7 @@ from app.services.invoice_number_service import InvoiceNumberService
 from app.services.catalog_service import snapshot, serialize_snapshot
 from app.services.uom_service import calculate_line, serialize_line, COST_QUANTUM, money
 from app.services.transaction_service import atomic_commerce, lock_items
-from app.utils.validators import parse_decimal, parse_int, require_fields
+from app.utils.validators import overdue_info, parse_decimal, parse_int, parse_optional_due_date, require_fields
 
 
 from app.services.pricing_service import change_price, purchase_owns_price, reverse_purchase_prices, newer_price_update
@@ -138,6 +138,9 @@ class PurchaseService:
         except ValueError as exc:
             raise ValueError("Invalid payment method.") from exc
         purchase.notes = payload.get("notes", purchase.notes)
+        if "due_date" in payload:
+            inv_day = purchase.purchase_date.date() if purchase.purchase_date else date.today()
+            purchase.due_date = parse_optional_due_date(payload.get("due_date"), inv_day)
         purchase.purchase_items = lines
         db.session.add(purchase)
         db.session.flush()
@@ -150,8 +153,8 @@ class PurchaseService:
             if "sale_price" in row:
                 change_price(item, "sale", row["sale_price"], "purchase", user_id, purchase.id)
         if account:
-            account.current_balance -= paid
-        supplier.opening_balance += purchase.balance_due
+            AccountingService.apply_financial_account_delta(account, -paid, label="purchase payment")
+        supplier.current_balance += purchase.balance_due
         return AccountingService.create_purchase_entry(purchase, created_by_id=user_id)
 
     @staticmethod
@@ -184,6 +187,8 @@ class PurchaseService:
     def _reverse(purchase, user_id):
         if purchase.purchase_status == "cancelled":
             raise ValueError("This purchase has already been cancelled.")
+        from app.services.payment_service import PaymentService
+        PaymentService.guard_invoice("supplier", purchase.id)
         from app.services.return_service import ReturnService
         ReturnService.guard("purchases",purchase.id)
         if purchase.supplier_payments:
@@ -191,9 +196,11 @@ class PurchaseService:
         InventoryService.reverse_purchase_stock(purchase, user_id)
         reverse_purchase_prices(purchase, user_id)
         reversal = AccountingService.reverse_purchase_entry(purchase, user_id)
-        purchase.supplier.opening_balance -= purchase.balance_due
+        purchase.supplier.current_balance -= purchase.balance_due
         if purchase.payment_account:
-            purchase.payment_account.current_balance += purchase.paid_amount
+            AccountingService.apply_financial_account_delta(
+                purchase.payment_account, purchase.paid_amount, label="purchase reversal"
+            )
         return reversal
 
     @staticmethod
@@ -208,9 +215,15 @@ class PurchaseService:
         if not PurchaseService.financial_change(purchase, payload):
             if "notes" in payload:
                 purchase.notes = payload["notes"]
+            if "due_date" in payload:
+                purchase.due_date = parse_optional_due_date(
+                    payload.get("due_date"), purchase.purchase_date.date()
+                )
             PurchaseService.audit(purchase, "edited", user_id, old=old, reason=payload["reason"], markers=markers)
             db.session.commit()
             return PurchaseService.serialize_purchase(purchase)
+        from app.services.payment_service import PaymentService
+        PaymentService.guard_invoice("supplier", purchase.id)
         from app.services.return_service import ReturnService
         ReturnService.guard("purchases",purchase.id)
         if purchase.supplier_payments:
@@ -247,6 +260,7 @@ class PurchaseService:
             if relevant and not any("sale_price" in row for row in relevant):
                 preserved_sales[line.item_id] = (line.item, line.item.sale_price)
         original = PurchaseService.effective_entry(purchase)
+        AccountingService.ensure_period_open(original.entry_date)
         reversal = PurchaseService._reverse(purchase, user_id)
         for item, value in preserved_sales.values():
             change_price(item, "sale", value, "purchase edit", user_id, purchase.id)
@@ -272,6 +286,8 @@ class PurchaseService:
         if not purchase:
             raise LookupError("Purchase not found.")
         PurchaseService.check_change(purchase, payload)
+        from app.services.payment_service import PaymentService
+        PaymentService.guard_invoice("supplier", purchase.id)
         from app.services.return_service import ReturnService
         ReturnService.guard("purchases",purchase.id)
         if purchase.supplier_payments:
@@ -282,6 +298,7 @@ class PurchaseService:
         markers = PurchaseService.audit_markers()
         old = PurchaseService.serialize_purchase(purchase)
         original = PurchaseService.effective_entry(purchase)
+        AccountingService.ensure_period_open(original.entry_date)
         reversal = PurchaseService._reverse(purchase, user_id)
         purchase.purchase_status = "cancelled"
         purchase.cancelled_at = datetime.now(timezone.utc)
@@ -396,8 +413,9 @@ class PurchaseService:
 
     @staticmethod
     def serialize_purchase(purchase: Purchase) -> dict:
+        from app.services.payment_service import PaymentService
         from app.services.return_service import ReturnService
-        return {
+        return {**PaymentService.invoice_summary("supplier", purchase.id), 
             "return_status":ReturnService.status("purchases",purchase),
             "id": purchase.id,
             "revision": db.session.query(db.func.max(PurchaseAudit.id)).filter_by(purchase_id=purchase.id).scalar() or 0,
@@ -406,6 +424,11 @@ class PurchaseService:
             "cancellation_reason": purchase.cancellation_reason,
             "invoice_number": purchase.invoice_number,
             "purchase_date": purchase.purchase_date.isoformat(),
+            **overdue_info(
+                purchase.due_date,
+                purchase.balance_due,
+                is_completed=getattr(purchase.purchase_status, "value", purchase.purchase_status) == "completed",
+            ),
             "supplier": {
                 "id": purchase.supplier.id,
                 "supplier_name": purchase.supplier.supplier_name,
