@@ -378,7 +378,7 @@ export default function PurchasePage() {
                           {purchase.invoice_number || `INV-${purchase.id}`}
                         </button>
                         <div className="mt-1 flex items-center gap-2">
-                          <span className="text-[10px] text-slate-500">{purchase.purchase_status === "cancelled" ? "Cancelled" : purchase.return_status && purchase.return_status!=="completed" ? purchase.return_status.replaceAll("_"," ") : "Completed"}</span><PurchaseStatus due={purchase.balance_due} status={purchase.payment_status} />{purchase.purchase_status !== "cancelled" && (purchase.paid_in_installments || purchase.paid_later) && <span className="status-badge">{purchase.paid_in_installments ? "Paid in installments" : "Paid later"}</span>}
+                          <span className="text-[10px] text-slate-500">{purchase.purchase_status === "cancelled" ? "Cancelled" : purchase.return_status && purchase.return_status!=="completed" ? purchase.return_status.replaceAll("_"," ") : "Completed"}</span>{purchase.purchase_status !== "cancelled" && <PurchaseStatus due={purchase.balance_due} status={purchase.payment_status} />}{purchase.purchase_status !== "cancelled" && (purchase.paid_in_installments || purchase.paid_later) && <span className="status-badge">{purchase.paid_in_installments ? "Paid in installments" : "Paid later"}</span>}
                         </div>
                       </td>
                       <td className="px-5 py-4 align-middle">

@@ -292,8 +292,14 @@ def item_history(item_id, kind):
             query = PriceChange.query.filter_by(item_id=item_id, kind="purchase" if kind == "purchase-prices" else "sale")
         elif kind in ("purchases", "sales"):
             model = PurchaseItem if kind == "purchases" else SaleItem
+            invoice_model = Purchase if kind == "purchases" else Sale
+            status_col = Purchase.purchase_status if kind == "purchases" else Sale.sale_status
             query = model.query.filter_by(item_id=item_id)
-            quantity, value = query.with_entities(func.coalesce(func.sum(model.quantity), 0), func.coalesce(func.sum(model.line_total), 0)).one()
+            active_query = query.join(invoice_model).filter(status_col == "completed")
+            quantity, value = active_query.with_entities(
+                func.coalesce(func.sum(model.quantity), 0),
+                func.coalesce(func.sum(model.line_total), 0),
+            ).one()
             summary = dict(quantity=str(quantity), unit=item.unit, value=str(value))
         elif kind == "stock":
             signed = case((StockMovement.movement_type.in_([MovementType.SALE, MovementType.ADJUSTMENT_OUT]), -StockMovement.quantity), else_=StockMovement.quantity)
@@ -328,7 +334,7 @@ def item_history(item_id, kind):
                     quantity=str(row.actual_measured_quantity), unit=row.selected_unit,
                     rate=str(row.purchase_rate if purchase else row.unit_price), pricing_unit=row.pricing_unit, total=str(row.line_total),
                     created_by_id=invoice.created_by_id, created_by_name=invoice.created_by.full_name if invoice.created_by else None,
-                    **({"purchase_status": invoice.purchase_status.value} if purchase else {})))
+                    **({"purchase_status": invoice.purchase_status.value} if purchase else {"sale_status": invoice.sale_status.value})))
         else:
             records = query.order_by(PriceChange.id.desc()).offset(offset).limit(pagination["per_page"]).all()
             user_ids = {r.created_by_id for r in records if r.created_by_id}
