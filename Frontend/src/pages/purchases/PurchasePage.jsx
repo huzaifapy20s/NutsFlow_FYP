@@ -71,7 +71,7 @@ function PurchaseStatus({ due, status }) {
 
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+      className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
         isDue ? "border-amber-200 bg-amber-50 text-amber-700" : "border-emerald-200 bg-emerald-50 text-emerald-700"
       }`}
     >
@@ -377,8 +377,8 @@ export default function PurchasePage() {
                         >
                           {purchase.invoice_number || `INV-${purchase.id}`}
                         </button>
-                        <div className="mt-1 flex items-center gap-2">
-                          <span className="text-[10px] text-slate-500">{purchase.purchase_status === "cancelled" ? "Cancelled" : purchase.return_status && purchase.return_status!=="completed" ? purchase.return_status.replaceAll("_"," ") : "Completed"}</span>{purchase.purchase_status !== "cancelled" && <PurchaseStatus due={purchase.balance_due} status={purchase.payment_status} />}{purchase.purchase_status !== "cancelled" && (purchase.paid_in_installments || purchase.paid_later) && <span className="status-badge">{purchase.paid_in_installments ? "Paid in installments" : "Paid later"}</span>}
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                          <span className="whitespace-nowrap text-[10px] text-slate-500">{purchase.purchase_status === "cancelled" ? "Cancelled" : purchase.return_status && purchase.return_status!=="completed" ? purchase.return_status.replaceAll("_"," ") : "Completed"}</span>{purchase.purchase_status !== "cancelled" && <PurchaseStatus due={purchase.balance_due} status={purchase.payment_status} />}{purchase.purchase_status !== "cancelled" && (purchase.paid_in_installments || purchase.paid_later) && <span className="status-badge whitespace-nowrap">{purchase.paid_in_installments ? "Paid in installments" : "Paid later"}</span>}
                         </div>
                       </td>
                       <td className="px-5 py-4 align-middle">

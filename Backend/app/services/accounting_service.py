@@ -54,6 +54,15 @@ EQUITY_ACCOUNT_DEFAULTS = {
 _AUTO_PROVISIONABLE_EQUITY = frozenset({"owner_drawings", "opening_balance_equity"})
 
 
+def local_business_date(value) -> date:
+    """Convert timezone-aware timestamps (e.g. PostgreSQL server TZ) to local business date."""
+    if isinstance(value, datetime):
+        if value.tzinfo is not None:
+            return value.astimezone().date()
+        return value.date()
+    return value
+
+
 def strict_money(
     value,
     field_name: str,
@@ -1971,7 +1980,7 @@ class AccountingService:
             )
 
         return AccountingService.create_journal_entry(
-            entry_date=purchase.purchase_date.date(),
+            entry_date=local_business_date(purchase.purchase_date),
             reference_type=ReferenceType.PURCHASE,
             reference_id=purchase.id,
             description=f"Purchase entry #{purchase.id}",
@@ -2048,7 +2057,7 @@ class AccountingService:
             return None
 
         return AccountingService.create_journal_entry(
-            entry_date=sale.sale_date.date(),
+            entry_date=local_business_date(sale.sale_date),
             reference_type=ReferenceType.SALE,
             reference_id=sale.id,
             description=f"Sale entry #{sale.id}",
@@ -2112,7 +2121,7 @@ class AccountingService:
         ar_account = AccountingService.get_chart_account_by_code(SYSTEM_ACCOUNT_CODES["accounts_receivable"])
 
         return AccountingService.create_journal_entry(
-            entry_date=payment.payment_date.date(),
+            entry_date=local_business_date(payment.payment_date),
             reference_type=ReferenceType.CUSTOMER_PAYMENT,
             reference_id=payment.id,
             description=f"Customer payment #{payment.id}",
@@ -2139,7 +2148,7 @@ class AccountingService:
         ap_account = AccountingService.get_chart_account_by_code(SYSTEM_ACCOUNT_CODES["accounts_payable"])
 
         return AccountingService.create_journal_entry(
-            entry_date=payment.payment_date.date(),
+            entry_date=local_business_date(payment.payment_date),
             reference_type=ReferenceType.SUPPLIER_PAYMENT,
             reference_id=payment.id,
             description=f"Supplier payment #{payment.id}",

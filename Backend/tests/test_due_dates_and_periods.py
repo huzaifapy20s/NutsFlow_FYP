@@ -517,6 +517,51 @@ class DueDatesAndPeriodsTestCase(unittest.TestCase):
         ).get_json()
         self.assertEqual(closed_only["pagination"]["total_records"], 0)
 
+    def test_same_day_bill_cancel_with_remote_server_timezone_nets_today_profit_to_zero(self):
+        from app.services.accounting_service import local_business_date
+        from app.services.report_service import ReportService
+
+        # Simulate a PostgreSQL server in UTC-8 returning the same instant as local today
+        now_local = datetime.now().astimezone()
+        pg_minus8 = now_local.astimezone(timezone(timedelta(hours=-8)))
+        self.assertEqual(local_business_date(pg_minus8), date.today())
+
+        admin_h = self._headers("admin")
+        sale_resp = self.client.post(
+            "/api/sales",
+            headers=admin_h,
+            json={
+                "payment_method": "cash",
+                "paid_amount": "900.00",
+                "sale_items": [
+                    {"item_id": self.item_id, "quantity": "1", "selected_unit": "kg", "unit_price": "900.00"}
+                ],
+            },
+        )
+        self.assertEqual(sale_resp.status_code, 201, sale_resp.get_data(as_text=True))
+        sale = sale_resp.get_json()["data"]
+
+        cancel_resp = self.client.post(
+            f"/api/sales/{sale['id']}/cancel",
+            headers=admin_h,
+            json={
+                "expected_revision": sale["revision"],
+                "reason": "Customer returned goods immediately",
+                "stock_recovery_confirmed": True,
+                "payment_correction_confirmed": True,
+            },
+        )
+        self.assertEqual(cancel_resp.status_code, 200, cancel_resp.get_data(as_text=True))
+
+        today = date.today()
+        pnl = FinancialReportService.profit_and_loss(today, today)
+        self.assertEqual(Decimal(pnl["gross_sales"]), Decimal("0.00"))
+        self.assertEqual(Decimal(pnl["total_cogs"]), Decimal("0.00"))
+        self.assertEqual(Decimal(pnl["net_profit"]), Decimal("0.00"))
+
+        dash = ReportService.get_dashboard_summary()
+        self.assertEqual(Decimal(dash["today_sales"]), Decimal("0.00"))
+
 
 class MigrationDueDateTestCase(unittest.TestCase):
     # ------------------------------------------------------------------

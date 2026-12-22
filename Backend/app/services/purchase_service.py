@@ -177,7 +177,12 @@ class PurchaseService:
                     raise ValueError("This request already saved a different purchase. Reload before creating another purchase.")
                 return PurchaseService.serialize_purchase(existing)
         markers = PurchaseService.audit_markers()
-        purchase = Purchase(invoice_number=InvoiceNumberService.generate(Purchase, "PINV"), created_by_id=user_id, request_key=key)
+        purchase = Purchase(
+            invoice_number=InvoiceNumberService.generate(Purchase, "PINV"),
+            purchase_date=datetime.now().astimezone(),
+            created_by_id=user_id,
+            request_key=key,
+        )
         journal = PurchaseService._populate(purchase, payload, user_id)
         PurchaseService.audit(purchase, "created", user_id, markers=markers, journal=journal, fingerprint=fingerprint)
         db.session.commit()

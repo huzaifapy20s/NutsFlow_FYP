@@ -221,7 +221,9 @@ export default function BillDetailsPage() {
                           </span>
                         </td>
                         <td className="px-5 py-4 align-middle">
-                          <span className={`status-badge ${bill.sale_status === "voided" ? "status-due" : "status-good"}`}>{bill.sale_status === "voided" ? "Cancelled" : bill.return_status && bill.return_status!=="completed" ? bill.return_status.replaceAll("_"," ") : "Completed"}</span>{bill.sale_status !== "voided" && <StatusBadge status={bill.payment_status} />}{bill.sale_status !== "voided" && (bill.paid_later || bill.paid_in_installments || bill.payment_count > 1 || bill.payment_status === "partial") && <span className="status-badge" title={`${bill.payment_count || 1} active payment(s)`}>{bill.payment_status === "paid" ? bill.paid_in_installments ? "Paid in installments" : "Paid later" : "Installment payment"}</span>}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className={`status-badge whitespace-nowrap ${bill.sale_status === "voided" ? "status-due" : "status-good"}`}>{bill.sale_status === "voided" ? "Cancelled" : bill.return_status && bill.return_status!=="completed" ? bill.return_status.replaceAll("_"," ") : "Completed"}</span>{bill.sale_status !== "voided" && <StatusBadge status={bill.payment_status} />}{bill.sale_status !== "voided" && (bill.paid_later || bill.paid_in_installments || bill.payment_count > 1 || bill.payment_status === "partial") && <span className="status-badge whitespace-nowrap" title={`${bill.payment_count || 1} active payment(s)`}>{bill.payment_status === "paid" ? bill.paid_in_installments ? "Paid in installments" : "Paid later" : "Installment payment"}</span>}
+                          </div>
                         </td>
                         <td className="px-5 py-4 text-right align-middle">
                           <ActionMenu open={activeActionBill === bill.id} onClose={() => setActiveActionBill(null)}>

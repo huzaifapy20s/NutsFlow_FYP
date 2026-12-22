@@ -131,6 +131,7 @@ class SaleService:
 
         sale = Sale(
             invoice_number=invoice_number, request_key=key,
+            sale_date=datetime.now().astimezone(),
             customer_id=customer.id if customer else None,
             receipt_account_id=receipt_account.id if receipt_account else None,
             due_date=due_date,
