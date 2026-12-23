@@ -183,27 +183,43 @@ export default function BillDetailView() {
     <>
       <style>{`
         .nf-bill-page {
-          min-height: 100%;
-          background: #f8fafc;
-          padding: 24px;
+          width: 100%;
+          display: flex;
+          flex-direction: column;
+          gap: 10px;
+          padding: 0;
+        }
+
+        @media (min-width: 1025px) {
+          .nf-bill-page {
+            height: calc(100dvh - 86px);
+            overflow: hidden;
+          }
         }
 
         .nf-screen-toolbar {
-          max-width: 1160px;
-          margin: 0 auto 20px;
+          width: 100%;
+          max-width: 1200px;
+          margin: 0 auto;
+          flex-shrink: 0;
           overflow: hidden;
           border: 1px solid #e2e8f0;
-          border-radius: 24px;
+          border-radius: 16px;
           background: #ffffff;
-          box-shadow: 0 12px 30px rgba(15, 23, 42, 0.06);
+          box-shadow: 0 4px 14px rgba(15, 23, 42, 0.05);
         }
 
         .nf-screen-toolbar::before {
           content: "";
           display: block;
-          height: 6px;
+          height: 3px;
           width: 100%;
           background: #ffcf83;
+        }
+
+        .nf-screen-toolbar .compact-page-header {
+          margin-bottom: 0;
+          padding: 8px 14px;
         }
 
         .nf-screen-toolbar-inner {
@@ -314,69 +330,84 @@ export default function BillDetailView() {
         }
 
         .nf-preview-shell {
-          max-width: 1160px;
+          width: 100%;
+          max-width: 1200px;
           margin: 0 auto;
+          flex: 1 1 auto;
+          min-height: 0;
           display: grid;
-          grid-template-columns: minmax(300px, 420px) minmax(280px, 1fr);
-          gap: 24px;
-          align-items: start;
+          grid-template-columns: minmax(300px, 370px) minmax(0, 1fr);
+          gap: 14px;
+          align-items: stretch;
         }
 
         .nf-receipt-stage {
           background: linear-gradient(180deg, #f1f5f9 0%, #ffffff 100%);
           border: 1px solid #e2e8f0;
-          border-radius: 24px;
-          padding: 24px;
+          border-radius: 16px;
+          padding: 12px;
           display: flex;
           justify-content: center;
-          min-height: 820px;
-          box-shadow: 0 12px 30px rgba(15, 23, 42, 0.05);
+          align-items: flex-start;
+          min-height: 0;
+          overflow-y: auto;
+          box-shadow: 0 6px 18px rgba(15, 23, 42, 0.05);
         }
 
         .nf-side-card {
           background: #ffffff;
           border: 1px solid #e2e8f0;
-          border-radius: 24px;
-          box-shadow: 0 12px 30px rgba(15, 23, 42, 0.06);
+          border-radius: 16px;
+          box-shadow: 0 6px 18px rgba(15, 23, 42, 0.05);
           overflow: hidden;
         }
 
         .nf-side-card-accent {
-          height: 4px;
+          height: 3px;
           width: 100%;
           background: #ffcf83;
         }
 
         .nf-side-card-body {
-          padding: 20px;
+          padding: 12px 16px;
         }
 
         .nf-side-grid {
           display: grid;
-          gap: 16px;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 12px;
+          align-content: start;
+          min-height: 0;
+          overflow-y: auto;
+        }
+
+        @media (max-width: 1180px) {
+          .nf-side-grid {
+            grid-template-columns: 1fr;
+          }
         }
 
         .nf-side-title {
-          font-size: 16px;
+          font-size: 14px;
           font-weight: 800;
           color: #0f172a;
-          margin-bottom: 12px;
+          margin-bottom: 6px;
         }
 
         .nf-side-muted {
-          font-size: 12px;
+          font-size: 11px;
           color: #64748b;
-          margin-top: -6px;
-          margin-bottom: 12px;
+          margin-top: -2px;
+          margin-bottom: 8px;
         }
 
         .nf-side-row {
           display: flex;
           justify-content: space-between;
-          gap: 12px;
-          padding: 10px 0;
+          gap: 10px;
+          padding: 6px 0;
           border-bottom: 1px solid #f1f5f9;
-          font-size: 14px;
+          font-size: 12.5px;
         }
 
         .nf-side-row:last-child {
@@ -395,20 +426,20 @@ export default function BillDetailView() {
         }
 
         .nf-side-total {
-          margin-top: 10px;
+          margin-top: 8px;
           border: 1px solid #e2e8f0;
-          border-radius: 16px;
+          border-radius: 12px;
           background: #f8fafc;
-          padding: 12px 14px;
+          padding: 8px 12px;
         }
 
         .nf-side-total .nf-side-row {
-          padding: 4px 0;
+          padding: 2px 0;
           border-bottom: none;
         }
 
         .nf-side-total .nf-side-value {
-          font-size: 18px;
+          font-size: 15px;
         }
 
         .nf-receipt {
@@ -417,10 +448,10 @@ export default function BillDetailView() {
           background: #ffffff;
           color: #111827;
           border-radius: 8px;
-          box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16);
-          padding: 10px 8px 14px;
+          box-shadow: 0 6px 18px rgba(15, 23, 42, 0.12);
+          padding: 8px 8px 10px;
           font-family: Arial, Helvetica, sans-serif;
-          line-height: 1.25;
+          line-height: 1.2;
         }
 
         .nf-center {
@@ -428,44 +459,44 @@ export default function BillDetailView() {
         }
 
         .nf-brand-mark {
-          width: 44px;
-          height: 44px;
-          margin: 0 auto 6px;
-          border: 1.6px solid #111827;
+          width: 32px;
+          height: 32px;
+          margin: 0 auto 4px;
+          border: 1.5px solid #111827;
           border-radius: 9999px;
           display: flex;
           align-items: center;
           justify-content: center;
           font-weight: 800;
-          font-size: 15px;
+          font-size: 13px;
           letter-spacing: 0.08em;
         }
 
         .nf-store-name {
-          font-size: 18px;
+          font-size: 15px;
           font-weight: 800;
           letter-spacing: 0.06em;
-          margin: 2px 0;
+          margin: 1px 0;
           text-transform: uppercase;
         }
 
         .nf-store-subtitle,
         .nf-store-meta {
-          font-size: 11px;
-          margin-top: 2px;
+          font-size: 10px;
+          margin-top: 1px;
         }
 
         .nf-receipt-title {
-          margin: 10px 0 8px;
-          font-size: 13px;
+          margin: 6px 0 4px;
+          font-size: 12px;
           font-weight: 700;
           text-transform: uppercase;
         }
 
         .nf-section {
           border-top: 1px dashed #111827;
-          padding-top: 8px;
-          margin-top: 8px;
+          padding-top: 5px;
+          margin-top: 5px;
         }
 
         .nf-meta-row {
@@ -473,8 +504,8 @@ export default function BillDetailView() {
           justify-content: space-between;
           align-items: flex-start;
           gap: 8px;
-          font-size: 11px;
-          margin-bottom: 4px;
+          font-size: 10.5px;
+          margin-bottom: 2px;
         }
 
         .nf-meta-label {
@@ -588,12 +619,12 @@ export default function BillDetailView() {
         }
 
         .nf-barcode {
-          height: 52px;
+          height: 30px;
           display: flex;
           align-items: flex-end;
           justify-content: center;
           gap: 1px;
-          margin: 10px 0 6px;
+          margin: 6px 0 4px;
         }
 
         .nf-bar {
@@ -603,21 +634,21 @@ export default function BillDetailView() {
         }
 
         .nf-footer-note {
-          margin-top: 6px;
-          font-size: 11px;
+          margin-top: 4px;
+          font-size: 10.5px;
           text-align: center;
         }
 
         .nf-mini-logo {
-          margin-top: 8px;
+          margin-top: 4px;
           text-align: center;
-          font-size: 12px;
+          font-size: 11px;
           font-weight: 800;
           letter-spacing: 0.08em;
         }
 
         .nf-software-line {
-          margin-top: 6px;
+          margin-top: 3px;
           font-size: 9px;
           text-align: center;
           color: #334155;
@@ -716,7 +747,7 @@ export default function BillDetailView() {
                 <div className="nf-store-name">{BUSINESS.name}</div>
                 <div className="nf-store-subtitle">{BUSINESS.subtitle}</div>
                 <div className="nf-store-meta">{BUSINESS.address}</div>
-                <div className="nf-store-meta">{BUSINESS.phone1} &nbsp; | &nbsp; {BUSINESS.phone2}</div>
+                <div className="nf-store-meta">{BUSINESS.phone2 ? `${BUSINESS.phone1} | ${BUSINESS.phone2}` : BUSINESS.phone1}</div>
                 <div className="nf-receipt-title">{bill.sale_status === "voided" ? "CANCELLED SALE RECEIPT" : "Sale Receipt"}</div>
               </div>
 
